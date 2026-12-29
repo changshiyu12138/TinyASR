@@ -86,6 +86,67 @@ def main(argv=None):
         '  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); }\n}\n$("file").onchange',
         '  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(err && err.message || err) }; } catch (e) {} }\n}\n$("file").onchange')
 
+    # v1.5.1: recognition context (hotwords / terms) passed to the WASM engine on all three paths.
+    html = must_replace(html,
+        r'''function cstr(s) { return put(new TextEncoder().encode(s + "\0")); }''',
+        r'''function cstr(s) { return put(new TextEncoder().encode(s + "\0")); }
+function contextPtr(s) {
+  s = (s == null) ? "" : String(s);
+  return s ? cstr(s) : null;
+}
+function applyContext(kind, target, ctx) {
+  if (!target) return;
+  ctx = ctx || {};
+  const t = contextPtr(ctx.title), d = contextPtr(ctx.description), c = contextPtr(ctx.caption);
+  let sc = Number(ctx.score);
+  if (!isFinite(sc) || sc <= 0) sc = 0;
+  try {
+    if (kind === "file") x.tinyasr_file_set_context(target, t ? t[0] : 0, d ? d[0] : 0, c ? c[0] : 0, sc);
+    else x.tinyasr_session_set_context(target, t ? t[0] : 0, d ? d[0] : 0, c ? c[0] : 0, sc);
+    const title = (ctx.title == null) ? "" : String(ctx.title), desc = (ctx.description == null) ? "" : String(ctx.description), cap = (ctx.caption == null) ? "" : String(ctx.caption);
+    postMessage({ type: "context", kind: kind, titleChars: title.length, descriptionChars: desc.length, captionChars: cap.length, score: sc });
+  } finally {
+    if (t) free(t);
+    if (d) free(d);
+    if (c) free(c);
+  }
+}''')
+    html = must_replace(html,
+        r'''      S = newSession(m.lang);
+    } else if (m.type === "replay") {''',
+        r'''      S = newSession(m.lang);
+      applyContext("session", S, m.context);
+    } else if (m.type === "replay") {''')
+    html = must_replace(html,
+        r'''      M = models[m.file];
+      S = newSession(m.lang);
+      const ev = [];''',
+        r'''      M = models[m.file];
+      S = newSession(m.lang);
+      applyContext("session", S, m.context);
+      const ev = [];''')
+    html = must_replace(html,
+        r'''      const f = create((l, err, n) => x.tinyasr_file_new(models[m.file], l, BEAM, err, n), m.lang);
+      const drain = () => {''',
+        r'''      const f = create((l, err, n) => x.tinyasr_file_new(models[m.file], l, BEAM, err, n), m.lang);
+      applyContext("file", f, m.context);
+      const drain = () => {''')
+    html = must_replace(html,
+        'function onWorker(ev) {\n  const m = ev.data;\n  if (m.type === "ready") {',
+        'function onWorker(ev) {\n  const m = ev.data;\n  if (m.type === "context") {\n'
+        '    try { window.__tinyasrLastContext = { kind: m.kind, titleChars: m.titleChars, descriptionChars: m.descriptionChars, captionChars: m.captionChars, score: m.score }; } catch (e) {}\n'
+        '    try { if (typeof window.__tinyasrLog === "function") window.__tinyasrLog("INFO", "context", "engine applied; kind=" + m.kind + ", titleChars=" + m.titleChars + ", descriptionChars=" + m.descriptionChars + ", captionChars=" + m.captionChars + ", score=" + m.score); } catch (e) {}\n'
+        '  } else if (m.type === "ready") {')
+    html = must_replace(html,
+        'worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()) });',
+        'worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()), context: window.__tinyasrGetContext() });')
+    html = must_replace(html,
+        'worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live });',
+        'worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live, context: window.__tinyasrGetContext() });')
+    html = must_replace(html,
+        'worker.postMessage({ type: "file", file, x, lang: code(file, L) }, [x.buffer]);',
+        'worker.postMessage({ type: "file", file, x, lang: code(file, L), context: window.__tinyasrGetContext() }, [x.buffer]);')
+
     # ---- visible JS strings ----
     pairs = [
         ('Auto-detect language', '自动检测语言（推荐）'),
@@ -712,6 +773,23 @@ main > h1, main > .sub { display: none; }
   window.__tinyasrLastTranscription = null;
   window.__tinyasrGetLastTranscriptionEncoded = function () {
     try { return encodeURIComponent(JSON.stringify(window.__tinyasrLastTranscription || { state: "idle" })); } catch (e) { return ""; }
+  };
+
+  // ---- v1.5.1: recognition context (hotwords / terms) from native settings ----
+  window.__tinyasrContextOverride = null;
+  window.__tinyasrSetContext = function (ctx) { window.__tinyasrContextOverride = ctx || null; return true; };
+  window.__tinyasrGetContext = function () {
+    try {
+      if (window.__tinyasrContextOverride) return window.__tinyasrContextOverride;
+      if (window.tinyasrAndroid && typeof tinyasrAndroid.getRecognitionContext === "function") {
+        var raw = tinyasrAndroid.getRecognitionContext();
+        if (raw) {
+          var o = JSON.parse(raw);
+          if (o && typeof o === "object") return o;
+        }
+      }
+    } catch (e) {}
+    return { title: "", description: "", caption: "", score: 0 };
   };
 
   // Called by the native shell when the app leaves the foreground: stop recording safely and reset the UI.

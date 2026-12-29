@@ -1,6 +1,31 @@
 # 版本更新日志 / 版本更新信息
 
-当前版本：**1.5.0**（versionCode 11）
+当前版本：**1.5.1**（versionCode 12）
+
+## 1.5.1 — 2026-12-29｜热词 / 上下文偏置
+
+**新增：识别上下文（热词 / 术语）**
+- 菜单 →“识别上下文（热词 / 术语）”：可填**关键词 / 人名 / 术语**（最高优先级）、**补充说明**、**相关文本**，以及**偏置强度 0.5–3.0**（默认 1.5）。仅保存在本机 SharedPreferences，并只传给本机 WASM 引擎，不上传；空内容不启用偏置。
+- 对话框显示本机处理说明；保存后菜单项显示“· 已设置”；支持“清空已保存”；强度为空/非数字/越界时提示“偏置强度请输入 0.5–3.0 之间的数字”且不关闭对话框。
+- 文本上限：关键词 2,000 字符、补充说明与相关文本各 10,000 字符（输入框限制并在读取时再次截断/trim）；强度越界回退默认 1.5。
+- 生效时机：下一次录音开始（start）、自动检测切换语言后的重放（replay）、文件转写 / 分享导入 / 重新转写（file）。正在进行的会话不会被改变。
+
+**引擎接入（页面/Worker 补丁，不改 WASM 二进制）**
+- Worker 在 `newSession()`（start 与 replay）和 `tinyasr_file_new()`（file）之后立即调用 `tinyasr_session_set_context` / `tinyasr_file_set_context`；三个字符串以 UTF-8 临时 C 字符串传入并在 `finally` 释放，空字段传 NULL，score=0 使用引擎默认值。
+- 页面 helper 新增 `__tinyasrGetContext()` / `__tinyasrSetContext()`（测试注入用）；应用内通过 JS 桥 `tinyasrAndroid.getRecognitionContext()` 实时读取原生设置，随 `worker.postMessage` 的 `start`/`replay`/`file` 消息附带 `context`。
+- Worker 应用上下文后回传 `{type:"context", kind, titleChars, descriptionChars, captionChars, score}`；页面记录 `window.__tinyasrLastContext` 并写诊断日志。**日志只记录字段字符数与强度，不记录上下文正文**。
+
+**测试与构建**
+- `tools/test_web_patch.py` 必需标记 35→39（新增 `__tinyasrGetContext`、`__tinyasrSetContext`、`tinyasr_file_set_context`、`tinyasr_session_set_context`）；页面 92,748 字节。
+- Chrome E2E：设置标题 10 字 / 说明 8 字 / 相关文本 8 字 / score=2.0；中英文文件转写后断言 Worker 以 `kind=file` 应用；直接向 Worker 发 `start` 与 `replay`（空 chunks + finish）断言以 `kind=session` 应用（真实 WASM set_context 调用）；清空后返回默认空上下文。既有时间轴/自动滚动/`last-transcription`/`error` 断言保留。
+- JVM 断言保持 **110 项**（本轮无新增纯 JVM 逻辑）。
+- 模拟器（Android 15 ATD、`-no-audio`）：菜单与对话框、非法强度 `9.0` 被拒且对话框保留、保存后菜单显示“已设置”、重启/覆盖安装后字段持久化；分享导入真实 TTS WAV 时日志 `[ctx] page read recognition context; titleChars=18, descriptionChars=19, captionChars=13, score=2.0` 与 `[context] engine applied; kind=file, … score=2`；清空后菜单恢复无后缀。
+- 真机项见 DEVICE-VALIDATION.md（含识别上下文 4 项）；**偏置对实际识别准确率的增益需用专名样本人工对比**，当前只验证“传参正确、WASM 调用成功、无上下文结果不变”。
+
+**限制**
+- 上下文在会话/文件创建时应用：修改后对下一次录音、语言切换重放、文件转写/重新转写生效，不会改变正在进行的会话。
+- 上下文文本上限与偏置强度范围由应用限制；引擎会自动过滤单 BPE 片段的常用词；不保证所有专名都能纠正。
+- 识别上下文只保存在本机应用设置，不随录音文件导出，不参与任何网络请求；清空后即不启用偏置。
 
 ## 1.5.0 — 2026-12-29｜语音记录工作台
 

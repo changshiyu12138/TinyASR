@@ -188,6 +188,27 @@ const BEAM = 1;  // beam width of the full-context pass (0: the library's defaul
 let S = 0, M = 0;
 function put(b) { const p = x.tinyasr_alloc(b.length); mem().set(b, p); return [p, b.length]; }
 function cstr(s) { return put(new TextEncoder().encode(s + "\0")); }
+function contextPtr(s) {
+  s = (s == null) ? "" : String(s);
+  return s ? cstr(s) : null;
+}
+function applyContext(kind, target, ctx) {
+  if (!target) return;
+  ctx = ctx || {};
+  const t = contextPtr(ctx.title), d = contextPtr(ctx.description), c = contextPtr(ctx.caption);
+  let sc = Number(ctx.score);
+  if (!isFinite(sc) || sc <= 0) sc = 0;
+  try {
+    if (kind === "file") x.tinyasr_file_set_context(target, t ? t[0] : 0, d ? d[0] : 0, c ? c[0] : 0, sc);
+    else x.tinyasr_session_set_context(target, t ? t[0] : 0, d ? d[0] : 0, c ? c[0] : 0, sc);
+    const title = (ctx.title == null) ? "" : String(ctx.title), desc = (ctx.description == null) ? "" : String(ctx.description), cap = (ctx.caption == null) ? "" : String(ctx.caption);
+    postMessage({ type: "context", kind: kind, titleChars: title.length, descriptionChars: desc.length, captionChars: cap.length, score: sc });
+  } finally {
+    if (t) free(t);
+    if (d) free(d);
+    if (c) free(c);
+  }
+}
 function free([p, n]) { x.tinyasr_dealloc(p, n); }
 function withPcm(a, f) {
   const p = x.tinyasr_alloc(a.length * 4);
@@ -244,11 +265,13 @@ onmessage = async ev => {
       stop();
       M = models[m.file];
       S = newSession(m.lang);
+      applyContext("session", S, m.context);
     } else if (m.type === "replay") {
       // auto-detect switched the language: the old session is dropped (no events), a new one hears the recording so far
       if (S) { x.tinyasr_session_free(S); S = 0; }
       M = models[m.file];
       S = newSession(m.lang);
+      applyContext("session", S, m.context);
       const ev = [];
       for (const c of m.chunks) ev.push(...JSON.parse(str(withPcm(c, p => x.tinyasr_session_push(S, p, c.length)))));
       postMessage({ type: "events", reset: true, ev });
@@ -262,6 +285,7 @@ onmessage = async ev => {
       const t = performance.now();
       const totalSec = m.x.length / 16000;
       const f = create((l, err, n) => x.tinyasr_file_new(models[m.file], l, BEAM, err, n), m.lang);
+      applyContext("file", f, m.context);
       const drain = () => {
         for (let r; (r = x.tinyasr_file_next(f));) {
           postMessage({ type: "events", ev: [{ type: "commit", words: JSON.parse(str(r)) }] });
@@ -623,7 +647,10 @@ function clearText() {
 let rtfHint = "";
 function onWorker(ev) {
   const m = ev.data;
-  if (m.type === "ready") {
+  if (m.type === "context") {
+    try { window.__tinyasrLastContext = { kind: m.kind, titleChars: m.titleChars, descriptionChars: m.descriptionChars, captionChars: m.captionChars, score: m.score }; } catch (e) {}
+    try { if (typeof window.__tinyasrLog === "function") window.__tinyasrLog("INFO", "context", "engine applied; kind=" + m.kind + ", titleChars=" + m.titleChars + ", descriptionChars=" + m.descriptionChars + ", captionChars=" + m.captionChars + ", score=" + m.score); } catch (e) {}
+  } else if (m.type === "ready") {
     ready = true; ["mic", "model", "lang", "clear", "file"].forEach(id => $(id).disabled = false);
     status(`准备就绪${m.threads > 1 ? `（${m.threads} 线程）` : ""}。模型不随应用打包；点击录音或选择语言后会自动检测并按需下载（约 30–38 MB）。`);
   } else if (m.type === "loaded") {
@@ -760,7 +787,7 @@ $("mic").onclick = async () => {
       if (auto()) autoStep(rec);
     };
     const { stream, ctx } = await openMic(true, onChunk);
-    worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()) });
+    worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()), context: window.__tinyasrGetContext() });
     recording = { stream, ctx, rec };
     $("mic").disabled = false; $("mic").textContent = "■ 停止"; $("mic").classList.add("on");
     status(auto() ? `正在聆听…（${esc(langName(startLang))}，正在检测语言）` : "正在聆听…");
@@ -820,7 +847,7 @@ async function switchTo(rec, r, sure = true) {
   if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile
   rec.lang = r.lang; rec.file = MODELS[mi].file;
   const live = recording?.rec === rec;
-  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live });
+  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live, context: window.__tinyasrGetContext() });
   const what = `${esc(langName(r.lang))}（${sure ? "已检测" : "最可能，不确定"}，${Math.round(100 * r.p)}%）`;
   status(live ? `正在聆听…${what}` : `完成：${what}`);
 }
@@ -923,7 +950,7 @@ async function transcribeFile(f) {
       await getModel(mi2);
     } else await getModel(mi);
     status("正在转写…");
-    worker.postMessage({ type: "file", file, x, lang: code(file, L) }, [x.buffer]);
+    worker.postMessage({ type: "file", file, x, lang: code(file, L), context: window.__tinyasrGetContext() }, [x.buffer]);
   } catch (err) { busy(false); status("无法解码该文件：" + esc(err.message)); try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(err && err.message || err) }; } catch (e) {} }
 }
 $("file").onchange = () => $("file").files[0] && transcribeFile($("file").files[0]);
@@ -1445,6 +1472,23 @@ boot().catch(err => status("启动失败：" + esc(err.message) + "。请检查�
   window.__tinyasrLastTranscription = null;
   window.__tinyasrGetLastTranscriptionEncoded = function () {
     try { return encodeURIComponent(JSON.stringify(window.__tinyasrLastTranscription || { state: "idle" })); } catch (e) { return ""; }
+  };
+
+  // ---- v1.5.1: recognition context (hotwords / terms) from native settings ----
+  window.__tinyasrContextOverride = null;
+  window.__tinyasrSetContext = function (ctx) { window.__tinyasrContextOverride = ctx || null; return true; };
+  window.__tinyasrGetContext = function () {
+    try {
+      if (window.__tinyasrContextOverride) return window.__tinyasrContextOverride;
+      if (window.tinyasrAndroid && typeof tinyasrAndroid.getRecognitionContext === "function") {
+        var raw = tinyasrAndroid.getRecognitionContext();
+        if (raw) {
+          var o = JSON.parse(raw);
+          if (o && typeof o === "object") return o;
+        }
+      }
+    } catch (e) {}
+    return { title: "", description: "", caption: "", score: 0 };
   };
 
   // Called by the native shell when the app leaves the foreground: stop recording safely and reset the UI.

@@ -34,6 +34,7 @@ import android.os.PersistableBundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.method.ScrollingMovementMethod;
 import android.view.Gravity;
@@ -2665,12 +2666,14 @@ public class MainActivity extends Activity {
 
     /** Header "菜单": one place for diagnostics, feature/update info, recording settings and licenses. */
     private void showMenuDialog() {
+        final boolean ctxSet = AppSettings.hasRecognitionContext(this);
         final String[] items = {
                 "功能与更新（版本说明 / 功能清单）",
                 "下载与缓存（进度 / 取消 / 删除 / 限额）",
                 "录音文件（保存 / 播放 / 分享 / 导出 / 删除）",
                 "转写时间轴（复制带时间 / 导出 SRT、VTT）",
                 "录制与后台设置",
+                "识别上下文（热词 / 术语）" + (ctxSet ? " · 已设置" : ""),
                 "诊断日志（查看 / 保存 / 复制）",
                 "开源许可与声明",
                 "隐私政策"
@@ -2684,14 +2687,107 @@ public class MainActivity extends Activity {
                         case 2: showRecordingsDialog(); break;
                         case 3: showTimelineMenu(); break;
                         case 4: showRecordingSettingsDialog(); break;
-                        case 5: showLogsDialog(); break;
-                        case 6: showLicenseChooser(); break;
-                        case 7: showTextAssetDialog("隐私政策", "licenses/PRIVACY.md"); break;
+                        case 5: showRecognitionContextDialog(); break;
+                        case 6: showLogsDialog(); break;
+                        case 7: showLicenseChooser(); break;
+                        case 8: showTextAssetDialog("隐私政策", "licenses/PRIVACY.md"); break;
                         default: break;
                     }
                 })
                 .setNegativeButton("关闭", null)
                 .show();
+    }
+
+    /**
+     * v1.5.1: recognition context (hotwords / terms). Stored only in local SharedPreferences and read by
+     * the bundled page at the next start / replay / file engine call; never uploaded.
+     */
+    private void showRecognitionContextDialog() {
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(18);
+        root.setPadding(pad, dp(8), pad, dp(4));
+
+        TextView hint = new TextView(this);
+        hint.setText("识别上下文仅在本机参与识别，不会上传。\n"
+                + "• 关键词/人名/术语：优先级最高，可用空格或换行分隔\n"
+                + "• 补充说明：主题、背景、专有表达等\n"
+                + "• 相关文本：标题、字幕、常用句子等\n"
+                + "保存后对下一次录音、语言切换后的重放以及文件转写/重新转写生效；空内容即不启用偏置。");
+        hint.setTextSize(13f);
+        hint.setTextColor(getColor(R.color.muted));
+        root.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText titleEt = addContextField(root, "关键词 / 人名 / 术语（最高优先级）",
+                "例如：TinyASR、专有名词、联系人名", AppSettings.contextTitle(this), AppSettings.CTX_TITLE_MAX, 2);
+        final EditText descEt = addContextField(root, "补充说明",
+                "例如：主题、背景、说话人身份", AppSettings.contextDescription(this), AppSettings.CTX_DESCRIPTION_MAX, 2);
+        final EditText capEt = addContextField(root, "相关文本",
+                "例如：标题、字幕、常用句子", AppSettings.contextCaption(this), AppSettings.CTX_CAPTION_MAX, 3);
+        final EditText scoreEt = addContextField(root, "偏置强度（0.5–3.0，默认 1.5）",
+                "默认 1.5", String.valueOf(AppSettings.contextScore(this)), 4, 1);
+        scoreEt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        scoreEt.setSingleLine(true);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(root);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("识别上下文（热词 / 术语）")
+                .setView(sv)
+                .setPositiveButton("保存", null)
+                .setNeutralButton("清空已保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            float score;
+            try {
+                score = Float.parseFloat(scoreEt.getText().toString().trim().replace(',', '.'));
+            } catch (Throwable t) {
+                score = -1f;
+            }
+            if (!(score >= AppSettings.CTX_SCORE_MIN) || score > AppSettings.CTX_SCORE_MAX) {
+                toast("偏置强度请输入 0.5–3.0 之间的数字");
+                scoreEt.requestFocus();
+                return;
+            }
+            AppSettings.setRecognitionContext(this, titleEt.getText().toString(), descEt.getText().toString(),
+                    capEt.getText().toString(), score);
+            DiagLog.i("ctx", "recognition context saved; titleChars=" + AppSettings.contextTitle(this).length()
+                    + ", descriptionChars=" + AppSettings.contextDescription(this).length()
+                    + ", captionChars=" + AppSettings.contextCaption(this).length()
+                    + ", score=" + AppSettings.contextScore(this));
+            toast(AppSettings.hasRecognitionContext(this)
+                    ? "已保存识别上下文（仅本机生效，下次识别起生效）"
+                    : "已清空识别上下文（不启用偏置）");
+            dialog.dismiss();
+        });
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            AppSettings.clearRecognitionContext(this);
+            DiagLog.i("ctx", "recognition context cleared");
+            toast("已清空识别上下文");
+            dialog.dismiss();
+        });
+    }
+
+    private EditText addContextField(LinearLayout root, String label, String hint, String value, int maxLen, int minLines) {
+        TextView lv = new TextView(this);
+        lv.setText(label);
+        lv.setTextSize(13f);
+        lv.setTextColor(getColor(R.color.text));
+        lv.setPadding(0, dp(10), 0, dp(2));
+        root.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setText(value == null ? "" : value);
+        et.setFilters(new InputFilter[] { new InputFilter.LengthFilter(maxLen) });
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setMinLines(Math.max(1, minLines));
+        et.setMaxLines(Math.max(2, minLines + 2));
+        et.setTextSize(14f);
+        root.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return et;
     }
 
     /**
@@ -2724,7 +2820,9 @@ public class MainActivity extends Activity {
                 + "• 自动检测语言：说话过程中识别语种并自动切换/下载对应语言包\n"
                 + "• 手动选择语言：37 个可选语言包（覆盖 75 种语言及变体）\n"
                 + "• 音频/视频文件转写：系统文件选择器导入，本机解码转写\n"
-                + "• 分享导入：其他应用“分享”音频/视频到本应用即自动转写\n\n"
+                + "• 分享导入：其他应用“分享”音频/视频到本应用即自动转写\n"
+                + "• 识别上下文（v1.5.1）：可填关键词/人名/术语、补充说明、相关文本与偏置强度（0.5–3.0）；仅在本机参与识别，不上传；空内容不启用偏置\n"
+                + "• 保存后对下一次录音、语言切换后的重放以及文件转写/重新转写生效\n\n"
                 + "【结果使用】\n"
                 + "• 一键复制转写（含段落，Android 13+ 标记为敏感内容）\n"
                 + "• 编辑/粘贴弹窗，可修改后再次复制\n"
@@ -3197,6 +3295,18 @@ public class MainActivity extends Activity {
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 DiagLog.i("ui", "recordingActive=" + active);
             });
+        }
+
+        @JavascriptInterface
+        public String getRecognitionContext() {
+            if (!trusted("getRecognitionContext")) return "{}";
+            String title = AppSettings.contextTitle(MainActivity.this);
+            String desc = AppSettings.contextDescription(MainActivity.this);
+            String cap = AppSettings.contextCaption(MainActivity.this);
+            float score = AppSettings.contextScore(MainActivity.this);
+            DiagLog.i("ctx", "page read recognition context; titleChars=" + title.length()
+                    + ", descriptionChars=" + desc.length() + ", captionChars=" + cap.length() + ", score=" + score);
+            return AppSettings.recognitionContextJson(MainActivity.this);
         }
     }
 

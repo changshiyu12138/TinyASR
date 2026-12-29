@@ -44,6 +44,10 @@ REQUIRED_MARKERS = [
     'window.__tinyasrRecordingTimelineEncoded',
     'window.__tinyasrLastTranscription',
     'window.__tinyasrGetLastTranscriptionEncoded',
+    'window.__tinyasrGetContext',
+    'window.__tinyasrSetContext',
+    'tinyasr_file_set_context',
+    'tinyasr_session_set_context',
     'tinyasrAndroid.onRecordingStopped',
     # timeline rendering + playback follow (v1.4.1 / v1.4.2)
     'window.renderFrozen = function',

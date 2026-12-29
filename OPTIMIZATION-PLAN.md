@@ -2,7 +2,7 @@
 
 - 审计对象：`D:\codes\tinyasr-android`（安卓封装）
 - 关联上游：`D:\codes\tinyasr`（dkaraush/tinyasr，commit `39021c5`，GPL-3.0-or-later）
-- 首次审计：2026-12-29；**状态更新：2026-12-29（对应已发布 v1.5.0）**
+- 首次审计：2026-12-29；**状态更新：2026-12-29（对应已发布 v1.5.1）**
 - 范围：UI、操作性/易用性、功能、安全性、版权合规，以及支撑上述方面的工程质量与测试
 
 > 本文档同时是**实施台账**：每条问题都带状态（✅ 已完成 / 🟡 部分完成 / ⬜ 待办）与落地版本。
@@ -26,20 +26,21 @@
 | 1.4.1 | 8 | 838,062 | 转写时间轴与字幕（句级时间显示 / 点击回放高亮 / SRT、VTT 导出 / 录音库字幕）+ 101 项自动化测试 | 已归档 |
 | 1.4.2 | 9 | 846,254 | 录音库内置播放器与时间轴联动（逐句跳转/高亮/后台暂停）+ 字幕文本分享 + 底部“时间轴”按钮 + 当前句自动滚动 | 已归档 |
 | 1.4.3 | 10 | 846,254 | 发布工程：一条命令 CI、Web 补丁契约、APK 发布校验、可复现构建（两次构建哈希一致）、真机验证清单 | 已归档 |
-| **1.5.0** | **11** | **858,542** | **语音记录工作台：录音 schema 2 转写版本（最多 10 个）、重新转写已保存 WAV、版本切换/删除旧版、全部片段字幕 ZIP、合并 SRT、字幕 .srt/.vtt 文件分享 + 110 项自动化测试** | **当前交付** |
+| 1.5.0 | 11 | 858,542 | 语音记录工作台：录音 schema 2 转写版本（最多 10 个）、重新转写已保存 WAV、版本切换/删除旧版、全部片段字幕 ZIP、合并 SRT、字幕 .srt/.vtt 文件分享 + 110 项自动化测试 | 已归档 |
+| **1.5.1** | **12** | **866,734** | **热词/上下文偏置：识别上下文设置（关键词/说明/相关文本/强度）、页面/Worker 在 start/replay/file 三路径调用 WASM set_context、39 项补丁契约 + E2E 三路径断言** | **当前交付** |
 
-当前 APK：`dist/TinyASR-Android-1.5.0.apk`，SHA-256 `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd`（858,542 字节，versionCode 11），v2+v3 签名，签名证书 SHA-256 `b2f72800…65c7`（与 1.1.x 起一致，可覆盖升级并保留模型缓存、设置、已保存录音、时间轴与转写版本）。旧版 1.4.3（846,254 字节 / `014cbe66…`）、1.4.2 同源重建（`a33a99b6…`）等归档在 `dist/old/`。
+当前 APK：`dist/TinyASR-Android-1.5.1.apk`，SHA-256 `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`（866,734 字节，versionCode 12），v2+v3 签名，签名证书 SHA-256 `b2f72800…65c7`（与 1.1.x 起一致，可覆盖升级并保留模型缓存、设置、已保存录音、时间轴、转写版本与识别上下文）。旧版 1.5.0（858,542 字节 / `e25e10b4…`）等归档在 `dist/old/`。
 
 ### 0.2 代码规模现状
 
 | 模块 | 行数 | 说明 |
 |---|---:|---|
-| `MainActivity.java` | 3333 | WebView 宿主、权限、文件/分享导入、剪贴板与编辑、菜单/诊断/许可/更新、录音生命周期与后台策略、音频焦点；v1.4.0–1.4.2：录音库、时间轴字幕、内置播放器；v1.5.0：重新转写（WAV）与进度/轮询/失败保护、转写版本切换/删除、批量字幕 ZIP/合并 SRT、字幕文件分享 |
+| `MainActivity.java` | 3443 | WebView 宿主、权限、文件/分享导入、剪贴板与编辑、菜单/诊断/许可/更新、录音生命周期与后台策略、音频焦点；v1.4.0–1.4.2：录音库、时间轴字幕、内置播放器；v1.5.0：重新转写、版本管理、批量字幕、字幕文件分享；v1.5.1：识别上下文设置对话框、菜单入口、JS 桥 `getRecognitionContext` |
 | `WebAssetServer.java` | 970 | 本地虚拟 https 源、模型单飞下载、SHA-256 清单校验、缓存与清理互斥、外部请求拦截 |
 | `DiagLog.java` | 335 | 异步有界队列日志、JS 限频、滚动、脱敏展示、导出 |
 | `NativeMic.java` | 279 | 原生 AudioRecord 回退、音源/采样率协商、重采样、非阻塞读取与安全释放 |
 | `BackgroundRecordingService.java` | 132 | v1.2.1 新增：`microphone` 类型前台服务 + 常驻通知（含停止动作） |
-| `AppSettings.java` | 78 | 设置单一来源（后台策略 / 仅 Wi‑Fi / 缓存上限 / 首启标记；v1.4.0：自动保存录音 / 保留条数） |
+| `AppSettings.java` | 154 | 设置单一来源（后台策略 / 仅 Wi‑Fi / 缓存上限 / 首启标记；v1.4.0：自动保存录音 / 保留条数；v1.5.1：识别上下文字段/强度/上限与 JSON 输出） |
 | `PcmResampler.java` | 59 | v1.3.0：从 `NativeMic` 抽出的流式重采样（可单测） |
 | `ResumePlanner.java` | 86 | v1.3.0：断点续传/重试决策状态机（23 项单测） |
 | `QuotaPlanner.java` | 69 | v1.3.0：缓存配额 LRU 淘汰策略（8 项单测） |
@@ -48,7 +49,7 @@
 | `RecordingProvider.java` | 157 | v1.4.0：只读 ContentProvider（`files/recordings` 白名单、拒绝路径穿越）；v1.5.0：新增 `/subtitles/<file>` → `cacheDir/subtitles/`，MIME 支持 `.srt`/`.vtt` |
 | `SubtitleFormatter.java` | 162 | v1.4.1：`mm:ss`/`h:mm:ss`、SRT/VTT 生成与转义、带时间轴文本；v1.5.0：`mergeWithOffsets(paragraphs, gapMs)` 多片段偏移合并（纯 JVM，40 项单测） |
 | `AllowedModels.java` | 51 | 41 个官方模型文件名白名单（由官方树生成） |
-| **Java 合计** | **6493** | 14 个 Java 类；工具另有 `prepare_web_assets.py`（858 行）、`e2e_web_test.py`（293 行）、`ci.ps1`（145 行）、`test_web_patch.py`（197 行）、`check_apk.py`（221 行）、`package_apk.py`（35 行）、`run-java-tests.ps1`、`build-apk.ps1`（127 行）等 |
+| **Java 合计** | **6679** | 14 个 Java 类；工具另有 `prepare_web_assets.py`（936 行）、`e2e_web_test.py`（342 行）、`ci.ps1`（145 行）、`test_web_patch.py`（201 行）、`check_apk.py`（221 行）、`package_apk.py`（35 行）、`run-java-tests.ps1`、`build-apk.ps1`（127 行）等 |
 
 ### 0.3 问题修复进度
 
@@ -62,7 +63,7 @@
 | 工程质量（E） | 6 | 0 | 5 | 1 |
 | **合计** | **52** | **26** | **23** | **3** |
 
-（统计口径：§1 问题清单逐条状态；不含 §8 新增发现 N-01～N-07。v1.4.0–1.4.2 推进 F-10 的录音/字幕/播放与 E-01 的测试覆盖；v1.4.3 将 E-02 升为 🟡；v1.5.0 完成版本 schema 2、重新转写、批量字幕与字幕文件分享，F-10 仍因缺少热词/上下文偏置与页面级多轮历史而为 🟡，条目汇总保持 26/23/3。§8 的 N-01（可复现构建）、N-07（转写快照/重新转写/批量字幕）已解决；N-06（下载通知）仍待办。）
+（统计口径：§1 问题清单逐条状态；不含 §8 新增发现 N-01～N-07。v1.5.0 完成录音 schema 2 转写版本/重新转写/批量字幕/字幕文件分享；v1.5.1 完成识别上下文/热词偏置（关键词、补充说明、相关文本、强度 0.5–3.0；start/replay/file 三路径调用 WASM set_context）。F-10 仍因缺少**页面级多轮转写历史（默认关）**而为 🟡，条目汇总保持 26/23/3。）
 
 ### 0.4 下一步优先级（剩余工作）
 
@@ -72,7 +73,7 @@
 | **P1** | 首启失败页的“重试/检查网络/离线指引”与分屏向导 | O-01、F-11、O-03 |
 | **P1** | CI 后续：本地 `tools/ci.ps1` 与 APK 校验已完成（v1.4.3）；剩余：托管流水线、模拟器 smoke 脚本化、Lint/SAST | E-01、E-03、S-07、E-06 |
 | **P1** | Web 补丁治理：契约测试已完成（v1.4.3）；剩余：注入钩子/结构收敛、上游 i18n 化 | E-02 |
-| **P2** | 热词/上下文偏置（v1.5.1）；多轮转写历史（页面级，默认关）。已保存 WAV 的重新转写、`schema 2` 最多 10 个转写版本、批量 ZIP/合并 SRT 与字幕文件分享已在 v1.5.0 提供 | F-10 |
+| **P2** | 页面级多轮转写历史（默认关）。识别上下文/热词偏置已完成（v1.5.1：三路径调用 WASM set_context；准确率增益需人工样本）；v1.5.0 已提供 schema 2 版本、重新转写、批量字幕与字幕文件分享 | F-10 |
 | **P2** | 诊断日志搜索/筛选/系统分享；缓存剩余空间检查 | O-07、O-08、U-07 |
 | **P2** | 无障碍全量走查（TalkBack、字体 200%）、设计 token 统一 | U-05、U-06 |
 | **P2** | 构建可复现已完成（v1.4.3，同机同工具链）；剩余：源码包自动产出、SPDX 头、跨机/CI 复现 | N-01、C-05、C-07 |
@@ -99,7 +100,7 @@
 | F-07 | P1 | 页面 `openMic` 包装依赖对 `getUserMedia` 的临时替换 | 🟡 1.2.0 | 已加 raw→默认参数重试、失败释放音轨、原生回退兜底；**剩余**：长期改为原生统一采集（v2.0） |
 | F-08 | P1 | 音频焦点/来电/耳机拔出/蓝牙路由未处理 | 🟡 1.2.0 | 已实现 `AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE` + `ACTION_AUDIO_BECOMING_NOISY` 自动停录；**剩余**：输入设备选择、蓝牙 SCO、真机路由矩阵 |
 | F-09 | P1 | 无 DocumentsUI 时无法导入文件 | ✅ 1.2.0 | `ACTION_OPEN_DOCUMENT`→`GET_CONTENT` 兜底；新增 `ACTION_SEND` 分享导入（3 种 URI 来源） |
-| F-10 | P2 | 无历史/导出/分享结果/热词 | 🟡 1.2.0 / 1.4.0 / 1.4.1 / 1.4.2 / 1.5.0 | 已支持分享**导入**音频；v1.4.0–1.4.2 提供 WAV 保存、录音库、时间轴、SRT/VTT 导出与文本分享、内置播放器；v1.5.0 新增 `.json` schema 2（每录音最多 10 个转写版本）、对已保存 WAV 重新转写、版本切换/删除旧版、全部片段字幕 ZIP、按片段顺序合并 SRT、字幕 `.srt/.vtt` 文件分享。**剩余**：热词/上下文偏置（v1.5.1）、页面级多轮转写历史（默认关）；单文件 SRT/VTT 仍只导出当前片段（另有 ZIP/合并） |
+| F-10 | P2 | 无历史/导出/分享结果/热词 | 🟡 1.2.0 / 1.4.0 / 1.4.1 / 1.4.2 / 1.5.0 / 1.5.1 | 已支持分享**导入**音频、WAV 保存/录音库、时间轴、SRT/VTT 导出与文本分享、内置播放器（v1.4.x）；v1.5.0 新增 schema 2 转写版本（每录音最多 10 个）、重新转写 WAV、版本切换/删除、全部片段 ZIP、合并 SRT、字幕 `.srt/.vtt` 文件分享；v1.5.1 新增识别上下文（关键词/说明/相关文本/强度 0.5–3.0，默认 1.5），在 start/replay/file 三路径调用 `tinyasr_*_set_context`。**剩余**：页面级多轮转写历史（默认关）；偏置对准确率的增益需人工样本验证 |
 | F-11 | P2 | 首启必须联网下载 6.23 MiB 基础组件 | ⬜ | 待办：三步入引导、离线包导入、失败可重试 |
 
 ### 1.2 UI / 体验
@@ -161,8 +162,8 @@
 
 | ID | 级别 | 问题 | 状态 | 落地/剩余 |
 |---|---|---|---|---|
-| E-01 | P1 | 无自动化测试/CI | 🟡 1.3.0 / 1.4.0 / 1.4.1 / 1.4.2 / 1.4.3 / 1.5.0 | 已有 `tools/run-java-tests.ps1`：**110 项** JVM 断言（SubtitleTest 40）+ `check_manifest.py` + Playwright E2E（时间轴/自动滚动/`last-transcription` 完成与 `error` 状态）；`tools/ci.ps1` 一条命令串联补丁契约→单测→E2E→构建/可复现→APK 校验；**剩余**：托管 CI 流水线（GitHub Actions 等）、模拟器 smoke 脚本化 |
-| E-02 | P1 | Web 补丁依赖英文文案逐条替换（现约 45 条） | 🟡 1.4.3 / 1.5.0 | 已新增 `tools/test_web_patch.py`：确定性重生成并与仓库页面比对、**35 个必需标记 + 9 个禁止标记**、脚本 `node --check`；`prepare_web_assets.py` 支持 `--src/--out`；v1.5.0 增加转写结果状态钩子（4 处 `must_replace` + helper）。**剩余**：把逐条替换收敛为注入钩子/结构化补丁，或上游 i18n 化 |
+| E-01 | P1 | 无自动化测试/CI | 🟡 1.3.0 / 1.4.0 / 1.4.1 / 1.4.2 / 1.4.3 / 1.5.0 / 1.5.1 | 已有 `tools/run-java-tests.ps1`：**110 项** JVM 断言（SubtitleTest 40）+ `check_manifest.py` + Playwright E2E（时间轴/自动滚动/`last-transcription`/`error`/上下文 file+session+清空）；`tools/ci.ps1` 一条命令串联补丁契约→单测→E2E→构建/可复现→APK 校验；**剩余**：托管 CI 流水线（GitHub Actions 等）、模拟器 smoke 脚本化 |
+| E-02 | P1 | Web 补丁依赖英文文案逐条替换（现约 48 条） | 🟡 1.4.3 / 1.5.0 / 1.5.1 | 已新增 `tools/test_web_patch.py`：确定性重生成并与仓库页面比对、**39 个必需标记 + 9 个禁止标记**、脚本 `node --check`；`prepare_web_assets.py` 支持 `--src/--out`；v1.5.0 增加转写结果状态钩子，v1.5.1 增加 Worker 上下文补丁（4 处 `must_replace`）与页面 helper。**剩余**：把逐条替换收敛为注入钩子/结构化补丁，或上游 i18n 化 |
 | E-03 | P1 | 构建仅 Windows + 手工 SDK，无 Lint | 🟡 1.4.3 | 脚本化构建与文档完整；v1.4.3 新增 `tools/ci.ps1`、`tools/check_apk.py` 与可复现打包；**剩余**：跨平台/Linux runner、Gradle/Lint 或 CI Lint 步骤 |
 | E-04 | P1 | 崩溃恢复与错误边界 | 🟡 | 已处理 `onRenderProcessGone` 重建、全局异常落盘、下载/导入异常可读提示；**剩余**：状态对账、核心路径监控 |
 | E-05 | P2 | 日志非结构化、无耗时指标 | ⬜ | 待办：JSON lines + 阶段计时（下载速度、模型加载、首字延迟） |
@@ -296,8 +297,9 @@
 | 合规 | 包内 6 份许可/隐私/更新文档 + 应用内可查 + 无第三方 TTS 样例 | ✅ 已验证 |
 | 录音文件 | 保存为 WAV（可校验）、库列表、重命名、分享（WAV/.txt）、导出、删除、自动保存、保留条数裁剪、重启持久化、内置播放；v1.5.0：schema 2 转写版本（最多 10 个）、重新转写已保存 WAV、切换当前版本、删除旧版本 | ✅ 模拟器已验证（静音采集；重新转写用预置真实 TTS WAV 验证 97 字/3 句作为新版本；旧 schema 1 → 2 迁移、切换、重命名保留、删除旧版、静音失败保护；真实麦克风链路与真机出声待验证） |
 | 转写时间轴 / 字幕 | 句级起止时间显示、点击回放与高亮并自动滚动、“识别中”行、复制带时间轴文本、SRT/VTT 导出与文本分享、录音库字幕、底部“时间轴”入口；v1.5.0：全部片段字幕 ZIP、合并 SRT、`.srt/.vtt` 文件分享 | ✅ 主机 E2E + 设备（v1.5.0 真实 TTS 文件转写：ZIP 935 B/1 片段/3 句、合并 SRT 197 B/3 条、SRT 文件分享 197 B 并拉起系统选择器；多片段偏移由 JVM 9 项断言覆盖）；真实麦克风录音整链路待真机 |
-| 工程 | 单测/CI/可复现构建 | ✅ **110 项** JVM 断言 + 清单检查 + Chrome E2E（含 last-transcription/error）+ 补丁契约（35 必需）+ APK 校验 + `ci.ps1`；同机同工具链两次构建最终 APK 字节一致（`-CheckRepro`，858,542 B / `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd`）；托管 CI 与跨机复现待做 |
-| 真实设备 | 真实麦克风、真实语音自动保存（含 segments）、重新转写真实录音、MediaPlayer 出声/路由、第三方分享接收、Android 8–9、鸿蒙/卓易通 | ❌ 未执行：当前无实体设备；**35 项**清单见 `DEVICE-VALIDATION.md` |
+| 识别上下文 / 热词偏置 | 关键词/人名/术语、补充说明、相关文本与偏置强度 0.5–3.0（默认 1.5）；仅本机 SharedPreferences 保存并只传给本机 WASM；start/replay/file 三路径调用 set_context；菜单“已设置”标识、清空、非法强度拒绝；日志仅记字符数/强度 | 🟡 功能与调用已验（E2E：真实 WASM 的 file/start/replay 调用与清空默认；模拟器：对话框、非法强度拒绝、保存/清空、重启与覆盖安装持久化、真实 TTS 文件转写 `kind=file` 日志）；**准确率增益未量化**，真实麦克风 start/replay 与人工专名样本待真机 |
+| 工程 | 单测/CI/可复现构建 | ✅ **110 项** JVM 断言 + 清单检查 + Chrome E2E（last-transcription/error/上下文 file+session+清空）+ 补丁契约（39 必需）+ APK 校验 + `ci.ps1`；同机同工具链两次构建最终 APK 字节一致（`-CheckRepro`，866,734 B / `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`）；托管 CI 与跨机复现待做 |
+| 真实设备 | 真实麦克风、真实语音自动保存（含 segments）、重新转写真实录音、MediaPlayer 出声/路由、第三方分享接收、Android 8–9、鸿蒙/卓易通、识别上下文真实录音/准确率 | ❌ 未执行：当前无实体设备；**39 项**清单见 `DEVICE-VALIDATION.md` |
 
 ---
 
@@ -308,17 +310,17 @@
 3. **CI 后续**（本地 `tools/ci.ps1` 已完成 110 项 JVM 单测 + E2E + 补丁契约 + APK 校验；剩余托管流水线与模拟器 smoke 脚本化）。
 4. **`prepare_web_assets.py` 契约测试**——保护升级上游时的补丁完整性（v1.4.0 又新增 6 个注入钩子）。
 5. **无障碍与字体缩放走查**。
-6. **热词/上下文偏置（v1.5.1）与页面级多轮历史**（v1.5.0 已完成：录音 schema 2 版本、重新转写 WAV、版本切换/删除、全部片段字幕 ZIP、合并 SRT、字幕文件分享；WAV 保存/录音库/txt 分享在 1.4.0，时间轴/SRT/VTT/录音库字幕在 1.4.1，内置播放与字幕文本分享在 1.4.2）。
+6. **页面级多轮转写历史（默认关）**（热词/上下文偏置已在 v1.5.1 完成：菜单设置、三路径 WASM set_context、39 项契约与 E2E 断言；v1.5.0 完成转写版本/重新转写/批量字幕/字幕文件分享；更早版本完成 WAV 保存、录音库、时间轴与内置播放）。
 7. **源码包自动产出 + SPDX 头**（构建可复现已在 v1.4.3 完成：固定 `classes.dex` 时间戳 + `-CheckRepro`；跨机器/工具链待验证）。
 8. 真机矩阵（鸿蒙/卓易通重点）验证后台录音与麦克风。
 
 ---
 
-## 6. 关键代码位置索引（v1.5.0）
+## 6. 关键代码位置索引（v1.5.1）
 
 | 主题 | 位置 |
 |---|---|
-| 版本读取 | `MainActivity.java` `getAppVersionName()`（读 `PackageManager`）；`build-apk.ps1` 默认 1.5.0 / 11 |
+| 版本读取 | `MainActivity.java` `getAppVersionName()`（读 `PackageManager`）；`build-apk.ps1` 默认 1.5.1 / 12 |
 | 后台录音策略 | `MainActivity.java` `handleLeavingForeground()`、`stopActiveRecording()`、`showRecordingSettingsDialog()`；`BackgroundRecordingService.java` |
 | 音频焦点/耳机 | `MainActivity.java` `requestAudioFocus()`、`abandonAudioFocus()`、`noisyReceiver` |
 | 菜单/功能与更新 | `MainActivity.java` `showMenuDialog()`、`showFeatureAndUpdateDialog()`、`showFeatureListDialog()`、`showBackgroundBehaviorDocDialog()`、`showChangelogDialog()`、`showLicenseChooser()`、`showTextAssetDialog()` |
@@ -332,7 +334,8 @@
 | 时间轴 / 字幕（原生） | `MainActivity.java` `showTimelineMenu()`、`showRecordingSubtitleChooser()`、`showSubtitleShareChooser()`、`shareSubtitleFile()`、`exportSubtitleZip()`、`exportMergedSrt()`、`exportSubtitle()`、`shareSubtitleText()`、`subtitleFileName()`、`writePublicText()`/`writePublicBytes()`、`parseTimeline()`、`parseSegments()`、`currentTimelineJsonOrNull()`；`SubtitleFormatter.java`（`mergeWithOffsets()`）；`RecordingStore.java`（schema 2 `writeMeta`, `list`, `rename`, `addRevision`, `setCurrentRevision`, `deleteOldRevisions`）；`RecordingProvider.java`（`/recordings/`、`/subtitles/`、`subtitleDir()`、`subtitleUriFor()`） |
 | 内置播放器（v1.4.2） | `MainActivity.java` `playRecording()`（构建对话框）、`openPlayer()`、`togglePlayer()`、`startPlayer()`、`pausePlayer()`、`selectPlayerRow()`、`updatePlayerPosition()`、`playerTick`、`highlightPlayerRow()`、`setActivePlayerRow()`、`scrollPlayerRow()`、`releasePlayer()`；`onPause()` 暂停、`onDestroy()` 释放 |
 | 底部“时间轴”按钮 | `activity_main.xml` `btn_timeline`；`strings.xml` `btn_timeline`；`MainActivity.onCreate` 绑定 `showTimelineMenu()` |
-| Web 补丁 | `tools/prepare_web_assets.py`（CSP、中文化、中文模型名、录音状态条、字数、麦克风回退、分享导入钩子、v1.4.0 录音 WAV 导出与停止通知、v1.4.1 时间轴渲染与字幕 helper、v1.4.2 播放自动滚动当前句、v1.5.0 `__tinyasrLastTranscription` 状态钩子与 `__tinyasrGetLastTranscriptionEncoded`） |
+| 识别上下文（v1.5.1） | `AppSettings.java`（`contextTitle/Description/Caption/Score`、`setRecognitionContext()`、`clearRecognitionContext()`、`recognitionContextJson()`；上限 2,000/10,000/10,000，强度 0.5–3.0）；`MainActivity.java` `showRecognitionContextDialog()`、`addContextField()`、`showMenuDialog()`（入口与“已设置”后缀）、`NativeBridge.getRecognitionContext()`；`tools/prepare_web_assets.py` 的 `window.__tinyasrGetContext/SetContext`、Worker `contextPtr/applyContext` 与 start/replay/file 的 `context` 消息；`tools/e2e_web_test.py`（file/start/replay/清空断言） |
+| Web 补丁 | `tools/prepare_web_assets.py`（CSP、中文化、中文模型名、录音状态条、字数、麦克风回退、分享导入钩子、v1.4.0 录音 WAV 导出与停止通知、v1.4.1 时间轴渲染与字幕 helper、v1.4.2 播放自动滚动当前句、v1.5.0 `__tinyasrLastTranscription` 状态钩子、v1.5.1 Worker 上下文注入 `applyContext` / `tinyasr_session_set_context` / `tinyasr_file_set_context` 与 `__tinyasrGetContext/SetContext`） |
 | 清单生成 | `tools/build_model_manifest.py` → `app/src/main/assets/model-manifest.json` |
 | 构建 | `build-apk.ps1`（同步文档 → aapt2 → javac → d8 → zipalign → apksigner；密钥走环境变量） |
 | 测试 | `tools/e2e_web_test.py`；`TEST-REPORT.md`（逐版本验证记录） |
@@ -340,14 +343,14 @@
 | 下载状态/续传/淘汰 | `WebAssetServer.java` `DlState`、`downloadStates()`、`cancelDownload()`、`deleteCached()`、`enforceQuota()`、`promoteExistingPart()`；`ResumePlanner.java`；`QuotaPlanner.java` |
 | 设置 | `AppSettings.java`（后台策略/仅 Wi‑Fi/缓存上限/首启标记/自动保存录音/保留条数） |
 | 首启引导 | `MainActivity.java` `maybeShowOnboarding()` |
-| 自动化测试 | `tools/run-java-tests.ps1`（110 项断言）、`tools/java-tests/*`、`tools/check_manifest.py`、`tools/e2e_web_test.py`（时间轴/自动滚动/`last-transcription` 完成与 `error` 状态） |
-| 发布门禁 / 可复现（v1.4.3 / v1.5.0） | `tools/ci.ps1`（`-CheckRepro`）、`tools/test_web_patch.py`（35 必需 + 9 禁止标记）、`tools/check_apk.py`、`tools/package_apk.py`（固定 `classes.dex` 时间戳）、`tools/prepare_web_assets.py --src/--out`、`build-apk.ps1`（版本默认 1.5.0 / 11）；真机清单 `DEVICE-VALIDATION.md`（35 项） |
+| 自动化测试 | `tools/run-java-tests.ps1`（110 项断言）、`tools/java-tests/*`、`tools/check_manifest.py`、`tools/e2e_web_test.py`（时间轴/自动滚动/`last-transcription`/`error`/上下文 file+session+清空） |
+| 发布门禁 / 可复现（v1.4.3–v1.5.1） | `tools/ci.ps1`（`-CheckRepro`）、`tools/test_web_patch.py`（39 必需 + 9 禁止标记）、`tools/check_apk.py`、`tools/package_apk.py`（固定 `classes.dex` 时间戳）、`tools/prepare_web_assets.py --src/--out`、`build-apk.ps1`（版本默认 1.5.1 / 12）；真机清单 `DEVICE-VALIDATION.md`（39 项） |
 
 ---
 
 ## 7. 结论
 
-v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1 补齐**后台录音可选行为**与**应用内功能/版本信息查询**，v1.3.0 完成**下载可控性**、**首启引导**与 **40 项离线断言**，v1.4.0 补齐**录音文件管理**并把断言扩到 **70 项**，v1.4.1 把转写结果升级为**句级时间轴**并补齐字幕导出并把断言扩到 **101 项**，v1.4.2 完成**内置播放器**、字幕文本分享与当前句自动滚动，v1.4.3 补齐**发布工程**（`ci.ps1`、Web 补丁契约、APK 校验、可复现构建、真机验证清单）。**v1.5.0 完成语音记录工作台**：录音 `.json` schema 2 转写版本（每条最多 10 个）、对已保存 WAV 重新转写、版本切换与删除旧版、全部片段字幕 ZIP、按片段顺序合并 SRT、字幕 `.srt/.vtt` 文件分享，断言扩到 **110 项**，E2E 增加结果状态与错误状态，最终 APK 858,542 字节 / `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd`。当前 52 条审计项中 26 条已完成、23 条部分完成、3 条待办；§8 的 N-01 与 N-07 已解决（N-07 的重命名为保持磁盘文件名只改显示名，属设计选择）。剩余工作集中在**热词/上下文偏置（v1.5.1）、页面级多轮历史、系统下载通知/暂停与首启失败引导（v1.6）、托管 CI 与无障碍**，以及**实体真机验证（35 项待执行）**。
+v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1 补齐**后台录音可选行为**与**应用内功能/版本信息查询**，v1.3.0 完成**下载可控性**、**首启引导**与 **40 项离线断言**，v1.4.0 补齐**录音文件管理**并把断言扩到 **70 项**，v1.4.1 把转写结果升级为**句级时间轴**并补齐字幕导出（**101 项**），v1.4.2 完成**内置播放器**、字幕文本分享与当前句自动滚动，v1.4.3 补齐**发布工程**（`ci.ps1`、Web 补丁契约、APK 校验、可复现构建、真机验证清单）。**v1.5.0 完成语音记录工作台**：录音 schema 2 转写版本（每条最多 10 个）、重新转写已保存 WAV、版本切换/删除旧版、全部片段字幕 ZIP、合并 SRT、字幕 `.srt/.vtt` 文件分享，最终 APK 858,542 字节 / `e25e10b4…`。**v1.5.1 完成识别上下文（热词/术语偏置）**：关键词/说明/相关文本与强度 0.5–3.0，仅本机保存与使用；页面与 Worker 在 start/replay/file 三路径调用 `tinyasr_session_set_context` / `tinyasr_file_set_context`；生产环境通过 JS 桥读取设置，日志仅记录字符数与强度；补丁契约 39 项，E2E 用真实 WASM 验证三路径与清空，最终 APK 866,734 字节 / `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`。当前 52 条审计项中 26 条已完成、23 条部分完成、3 条待办；F-10 仅剩**页面级多轮转写历史（默认关）**与偏置准确率的人工样本验证，N-01 与 N-07 已解决。剩余工作集中在**页面级多轮历史、系统下载通知/暂停、首启失败页与无障碍（v1.6.x）、托管 CI/跨机复现**，以及**实体真机验证（39 项待执行）**；热词偏置的实际准确率增益仍需按 `DEVICE-VALIDATION.md` D-C3 用专名样本人工对比。
 
 ---
 
@@ -404,7 +407,7 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 | **v1.6.1** | 无障碍与诊断 | TalkBack、contentDescription、字体 200%、小屏/平板布局；日志搜索/标签筛选/分享；诊断导出结构化（JSON lines）；通知权限状态入口 | 主流程 TalkBack 无阻断；200% 字体无截断；日志可按标签筛选/分享 |
 | **v2.0（评估）** | 原生引擎 | 仅在“WebView 兼容性/性能/离线音频”成为主要阻塞且有指标证明时启动；先做技术 spike 评估体积、耗时、内存与模型复用 | 技术可行性与收益量化通过，另立计划 |
 
-> **执行进度（v1.5.0，2026-12-29）**：v1.4.3 的本地发布工程已完成（`ci.ps1`、补丁契约、APK 校验、可复现构建）；v1.5.0 语音记录工作台已交付（schema 2 转写版本、重新转写、版本切换/删除、批量字幕 ZIP/合并 SRT、字幕文件分享；110 项 JVM 断言 + E2E + 模拟器实测，APK 858,542 字节 / `e25e10b4…`）。**真机 35 项验证因当前无实体设备仍待执行**。下一步按路线进入 v1.5.1（热词/上下文偏置，先做 0.5 天 Worker 补丁 spike + 专名样本验证）。
+> **执行进度（v1.5.1，2026-12-29）**：v1.4.3 本地发布工程已完成；v1.5.0 语音记录工作台已交付（schema 2 版本、重新转写、版本切换/删除、批量字幕 ZIP/合并 SRT、字幕文件分享）；**v1.5.1 热词/上下文偏置已交付**（识别上下文设置、JS 桥读取、Worker 在 start/replay/file 三路径调用 WASM set_context、39 项契约 + E2E 三路径断言 + 模拟器实测，最终 APK 866,734 字节 / `c9a93c7c…`）。**真机 39 项验证与偏置准确率人工样本对比因当前无实体设备/人工评测仍待完成**。下一步按路线进入 v1.6.0（系统下载通知/暂停/空间检查、首启失败页与引导）。
 
 ### 9.4 关键设计要点（供后续实施）
 
@@ -445,6 +448,7 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 - 页面把 AppSettings 中的上下文随 `postMessage({type:"start"|"replay"|"file", ..., context:{title, description, caption, score}})` 带入 worker；上下文修改只影响下一次开始/重放/文件转写；录音中修改提示“下次录音生效”。
 - UI：设置 → “识别上下文（热词/术语）”：`title`（关键词/人名/术语，最高优先级）、`description`（补充说明）、`caption`（相关文本）、`score`（默认 1.5，范围 0.5–3，可按需简化）；可清空。仅本地存储并只传入本机引擎，需更新隐私政策说明“上下文文本在本机参与识别，不上传”。
 - **风险**：对 `worker-src` 的修改属于上游脚本补丁，必须配合 E-02 契约测试；上下文对准确率的影响无法用现有 E2E 断言，只能验证“调用成功、不崩、无上下文时结果不变”，真实收益用人工样本对比（建议先做 0.5 天 spike）。
+- **已落地（v1.5.1）**：设置项位于“菜单 → 识别上下文（热词 / 术语）”；上限为关键词 2,000 字符、补充说明与相关文本各 10,000 字符，强度 0.5–3.0（默认 1.5），保存/读取双重 trim+截断，越界回退 1.5；页面 helper `__tinyasrGetContext()` 优先取 `__tinyasrSetContext()` 的测试覆盖值，否则通过 JS 桥 `tinyasrAndroid.getRecognitionContext()` 实时读取本机设置；Worker 在 `newSession`（start/replay）与 `tinyasr_file_new`（file）之后调用 `set_context`（UTF-8 临时字符串，`finally` 释放；空值 NULL、score=0 默认），并回传 `{type:"context", kind, titleChars, descriptionChars, captionChars, score}`；页面记录 `window.__tinyasrLastContext` 与 `[context] engine applied; …`（仅字符数/强度）。日志 `[ctx] page read recognition context; …` 同样不含正文。
 
 **D. 批量字幕 / 字幕文件分享（v1.5.0）**
 

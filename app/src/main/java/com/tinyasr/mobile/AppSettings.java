@@ -3,6 +3,8 @@ package com.tinyasr.mobile;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONObject;
+
 /**
  * App settings stored in SharedPreferences ("settings"). Shared by the UI and the download layer so a
  * change takes effect for in-flight and future downloads without a restart.
@@ -16,11 +18,22 @@ final class AppSettings {
     static final String KEY_ONBOARDED = "onboarded";
     static final String KEY_AUTO_SAVE_REC = "auto_save_recording";
     static final String KEY_REC_KEEP = "recording_keep";
+    static final String KEY_CTX_TITLE = "ctx_title";
+    static final String KEY_CTX_DESCRIPTION = "ctx_description";
+    static final String KEY_CTX_CAPTION = "ctx_caption";
+    static final String KEY_CTX_SCORE = "ctx_score";
 
     static final String BG_STOP = "stop";
     static final String BG_CONTINUE = "continue";
 
     static final int DEFAULT_QUOTA_MB = 300;
+    /** v1.5.1 recognition context limits and defaults (matching the engine's default biasing score). */
+    static final int CTX_TITLE_MAX = 2000;
+    static final int CTX_DESCRIPTION_MAX = 10000;
+    static final int CTX_CAPTION_MAX = 10000;
+    static final float CTX_SCORE_MIN = 0.5f;
+    static final float CTX_SCORE_MAX = 3.0f;
+    static final float CTX_DEFAULT_SCORE = 1.5f;
 
     private AppSettings() { }
 
@@ -66,6 +79,69 @@ final class AppSettings {
 
     static void setRecordingKeepCount(Context c, int count) {
         prefs(c).edit().putInt(KEY_REC_KEEP, Math.max(0, count)).apply();
+    }
+
+    // ------------------------------------------------------------------ v1.5.1 recognition context
+
+    static String contextTitle(Context c) {
+        return clip(prefs(c).getString(KEY_CTX_TITLE, ""), CTX_TITLE_MAX);
+    }
+
+    static String contextDescription(Context c) {
+        return clip(prefs(c).getString(KEY_CTX_DESCRIPTION, ""), CTX_DESCRIPTION_MAX);
+    }
+
+    static String contextCaption(Context c) {
+        return clip(prefs(c).getString(KEY_CTX_CAPTION, ""), CTX_CAPTION_MAX);
+    }
+
+    /** Biasing score; values outside 0.5–3.0 fall back to the default 1.5. */
+    static float contextScore(Context c) {
+        float v = prefs(c).getFloat(KEY_CTX_SCORE, CTX_DEFAULT_SCORE);
+        return (v >= CTX_SCORE_MIN && v <= CTX_SCORE_MAX) ? v : CTX_DEFAULT_SCORE;
+    }
+
+    static boolean hasRecognitionContext(Context c) {
+        return !contextTitle(c).isEmpty() || !contextDescription(c).isEmpty() || !contextCaption(c).isEmpty();
+    }
+
+    static void setRecognitionContext(Context c, String title, String description, String caption, float score) {
+        float v = (score >= CTX_SCORE_MIN && score <= CTX_SCORE_MAX) ? score : CTX_DEFAULT_SCORE;
+        prefs(c).edit()
+                .putString(KEY_CTX_TITLE, clip(title, CTX_TITLE_MAX))
+                .putString(KEY_CTX_DESCRIPTION, clip(description, CTX_DESCRIPTION_MAX))
+                .putString(KEY_CTX_CAPTION, clip(caption, CTX_CAPTION_MAX))
+                .putFloat(KEY_CTX_SCORE, v)
+                .apply();
+    }
+
+    static void clearRecognitionContext(Context c) {
+        prefs(c).edit()
+                .remove(KEY_CTX_TITLE)
+                .remove(KEY_CTX_DESCRIPTION)
+                .remove(KEY_CTX_CAPTION)
+                .remove(KEY_CTX_SCORE)
+                .apply();
+    }
+
+    /** JSON object read by the page's getRecognitionContext bridge (only sent to the local WASM engine). */
+    static String recognitionContextJson(Context c) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("title", contextTitle(c));
+            o.put("description", contextDescription(c));
+            o.put("caption", contextCaption(c));
+            o.put("score", (double) contextScore(c));
+            return o.toString();
+        } catch (Throwable t) {
+            return "{}";
+        }
+    }
+
+    private static String clip(String s, int max) {
+        if (s == null) return "";
+        s = s.trim();
+        return s.length() > max ? s.substring(0, max) : s;
     }
 
     static boolean onboardingDone(Context c) {

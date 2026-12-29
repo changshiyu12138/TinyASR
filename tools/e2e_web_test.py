@@ -122,6 +122,8 @@ def main():
         page.goto(f'http://127.0.0.1:{args.port}/web/index.html')
         page.wait_for_function("document.getElementById('status').textContent.includes('准备就绪')", timeout=90000)
         print('boot:', page.locator('#status').inner_text())
+        # v1.5.1: recognition context (hotwords/terms) set for this test run via the page hook
+        page.evaluate("window.__tinyasrSetContext({title: 'TinyASR 热词', description: '离线语音识别测试', caption: 'Hello 测试', score: 2.0})")
         # v1.1.1/v1.2 UI checks: duplicate web headings hidden, Chinese model names, CSP meta,
         # v1.2 recording state strip + result character counter + share-import hook.
         checks = page.evaluate("""() => ({
@@ -138,6 +140,8 @@ def main():
             timelineHook: typeof window.__tinyasrGetTimelineEncoded === 'function'
                 && typeof window.__tinyasrRecordingTimelineEncoded === 'function'
                 && typeof window.__tinyasrTimelineData === 'function',
+            contextHook: typeof window.__tinyasrGetContext === 'function' && typeof window.__tinyasrSetContext === 'function',
+            contextValue: window.__tinyasrGetContext(),
             micHeight: Math.round(document.getElementById('mic').getBoundingClientRect().height),
             barColumns: getComputedStyle(document.querySelector('.bar')).gridTemplateColumns
         })""")
@@ -146,6 +150,8 @@ def main():
                 or '英语' not in checks.get('option0', '')
                 or not checks.get('recState') or not checks.get('recLevel') or not checks.get('shareHook')
                 or not checks.get('timelineHook')
+                or not checks.get('contextHook') or (checks.get('contextValue') or {}).get('title') != 'TinyASR 热词'
+                or abs((checks.get('contextValue') or {}).get('score', 0) - 2.0) > 1e-6
                 or '字' not in checks.get('charCount', '') or checks.get('micHeight', 0) < 48):
             ok = False
         for label, wav, model_label in tests:
@@ -272,6 +278,13 @@ def main():
             if not (lr.get('state') == 'done' and (lr.get('text') or '').strip() == plain.strip()
                     and (lr.get('timeline') or {}).get('segmentCount') == tl['segs'] and lr_segs == tl['segs']):
                 ok = False
+            # v1.5.1: the worker applied the context to the file-transcription engine call
+            ctx = page.evaluate("window.__tinyasrLastContext")
+            print(f'[{label}] context applied: {ctx}')
+            if not (isinstance(ctx, dict) and ctx.get('kind') == 'file' and ctx.get('titleChars') == 10
+                    and ctx.get('descriptionChars') == 8 and ctx.get('captionChars') == 8
+                    and abs(ctx.get('score', 0) - 2.0) < 1e-6):
+                ok = False
         # a file that cannot be decoded must end in state=error (so re-transcription can report failure)
         bad = os.path.join(tempfile.gettempdir(), 'tinyasr-bad-audio.wav')
         with open(bad, 'wb') as f:
@@ -283,6 +296,42 @@ def main():
         er = page.evaluate("JSON.parse(decodeURIComponent(window.__tinyasrGetLastTranscriptionEncoded()))")
         print(f'[error-state] state={er.get("state")} error={str(er.get("error"))[:80]}')
         if not (er.get('state') == 'error' and er.get('error')):
+            ok = False
+        # v1.5.1: the worker applies context for live start and replay too (real WASM set_context)
+        page.evaluate("""() => {
+            window.__tinyasrLastContext = null;
+            const m = MODELS.find(x => x.file === 'en-ru-uk.tzf');
+            worker.postMessage({ type: 'start', file: m.file, lang: 'en', context: window.__tinyasrGetContext() });
+        }""")
+        try:
+            page.wait_for_function("() => window.__tinyasrLastContext && window.__tinyasrLastContext.kind === 'session'", timeout=15000)
+            sctx = page.evaluate("window.__tinyasrLastContext")
+            print('[worker] start context:', sctx)
+            if not (sctx.get('kind') == 'session' and sctx.get('titleChars') == 10 and sctx.get('descriptionChars') == 8
+                    and sctx.get('captionChars') == 8 and abs(sctx.get('score', 0) - 2.0) < 1e-6):
+                ok = False
+        except Exception as e:
+            print('[worker] start context timeout:', e, file=sys.stderr)
+            ok = False
+        page.evaluate("""() => {
+            window.__tinyasrLastContext = null;
+            const m = MODELS.find(x => x.file === 'en-ru-uk.tzf');
+            worker.postMessage({ type: 'replay', file: m.file, lang: 'en', chunks: [], finish: true, context: window.__tinyasrGetContext() });
+        }""")
+        try:
+            page.wait_for_function("() => window.__tinyasrLastContext && window.__tinyasrLastContext.kind === 'session' && window.__tinyasrLastContext.titleChars === 10", timeout=15000)
+            rctx = page.evaluate("window.__tinyasrLastContext")
+            print('[worker] replay context:', rctx)
+            if not (rctx.get('kind') == 'session' and rctx.get('titleChars') == 10 and rctx.get('descriptionChars') == 8
+                    and rctx.get('captionChars') == 8 and abs(rctx.get('score', 0) - 2.0) < 1e-6):
+                ok = False
+        except Exception as e:
+            print('[worker] replay context timeout:', e, file=sys.stderr)
+            ok = False
+        cleared = page.evaluate("() => { window.__tinyasrSetContext(null); return window.__tinyasrGetContext(); }")
+        print('[context] cleared default:', cleared)
+        if not (isinstance(cleared, dict) and cleared.get('title') == '' and cleared.get('description') == ''
+                and cleared.get('caption') == '' and cleared.get('score') == 0):
             ok = False
         browser.close()
     httpd.shutdown()

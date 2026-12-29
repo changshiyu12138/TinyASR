@@ -1,6 +1,93 @@
-# TinyASR Android 构建与验证记录（当前 v1.5.0）
+# TinyASR Android 构建与验证记录（当前 v1.5.1）
 
-## v1.5.0 验证摘要（2026-12-29｜语音记录工作台：转写版本、重新转写、批量字幕与字幕文件分享）
+## v1.5.1 验证摘要（2026-12-29｜热词 / 上下文偏置）
+
+最终 APK：`866,734` 字节，SHA-256 `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`（versionCode 12，versionName 1.5.1，证书指纹同 1.1.x，可覆盖升级；权限仍为原来的 6 项，未新增权限）。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出：
+
+```
+PASS  requires marker: window.__tinyasrGetContext
+PASS  requires marker: window.__tinyasrSetContext
+PASS  requires marker: tinyasr_file_set_context
+PASS  requires marker: tinyasr_session_set_context
+PATCH_TEST_OK page_sha256=4e23fe22bc261c8c9c0072f0b244dff9e51c76a240710efeda1df6c68fb3b682 bytes=92748
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+[English] last-transcription: state=done lang=en chars=97 timeline_segs=3
+[English] context applied: {'kind': 'file', 'titleChars': 10, 'descriptionChars': 8, 'captionChars': 8, 'score': 2}
+[Chinese] last-transcription: state=done lang=zh-Hans chars=38 timeline_segs=2
+[Chinese] context applied: {'kind': 'file', 'titleChars': 10, 'descriptionChars': 8, 'captionChars': 8, 'score': 2}
+[error-state] state=error error=Unable to decode audio data
+[worker] start context: {'kind': 'session', 'titleChars': 10, 'descriptionChars': 8, 'captionChars': 8, 'score': 2}
+[worker] replay context: {'kind': 'session', 'titleChars': 10, 'descriptionChars': 8, 'captionChars': 8, 'score': 2}
+[context] cleared default: {'title': '', 'description': '', 'caption': '', 'score': 0}
+E2E_OK
+SHA-256: c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f   (第 1 次构建)
+SHA-256: c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f   (第 2 次构建)
+build\app-unsigned.apk: identical
+build\app-with-dex.apk: identical
+build\app-aligned.apk: identical
+build\dex\classes.dex: identical
+dist\TinyASR-Android-1.5.1.apk: identical
+REPRODUCIBLE_OK
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.5.1.apk size=866734 sha256=c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f entries=32
+CI_OK version=1.5.1 (12) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.5.1.apk size=866734 sha256=c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f e2e=ok repro=identical
+```
+
+- **JVM：110 项断言**（重采样 9 / 续传决策 23 / 缓存淘汰 8 / 录音命名 30 / 字幕格式化 40）+ `MANIFEST_CHECK_OK`。本轮没有新增纯 JVM 类，断言数与 v1.5.0 相同。
+- **Web 补丁契约**：`test_web_patch.py` 必需标记 **35→39**（新增 `window.__tinyasrGetContext`、`window.__tinyasrSetContext`、`tinyasr_file_set_context`、`tinyasr_session_set_context`）+ 9 个禁止的上游英文残留；`node --check` 6 个脚本块；从上游生成两次字节一致并与仓库页面一致。页面 92,748 字节，SHA-256 `4e23fe22bc261c8c9c0072f0b244dff9e51c76a240710efeda1df6c68fb3b682`。
+- **Chrome E2E（真实 WASM 引擎）**：
+  - 通过页面 hook 设置上下文：`title='TinyASR 热词'`（10 字符）、`description='离线语音识别测试'`（8）、`caption='Hello 测试'`（8）、`score=2.0`；`ui-checks.contextHook=True`，`contextValue` 与设置一致。
+  - 英文文件转写完成后 `window.__tinyasrLastContext = {kind:'file', titleChars:10, descriptionChars:8, captionChars:8, score:2}`；中文文件转写同样为 `kind:'file'` 且计数一致（真实 `tinyasr_file_set_context` 调用成功，识别结果保持 97 字 / 3 句与 38 字 / 2 句）。
+  - 直接向 Worker 发送 `start`（`en-ru-uk.tzf`, lang=en, context=当前上下文）→ `window.__tinyasrLastContext.kind='session'` 且计数/强度一致；发送 `replay`（chunks=[], finish=true）→ 同样 `kind='session'`（真实 `tinyasr_session_set_context` 在两次 newSession 后调用）。
+  - 清空：`__tinyasrSetContext(null)` 后 `__tinyasrGetContext()` 返回 `{title:'', description:'', caption:'', score:0}`（空上下文不启用偏置）。
+  - 原有断言全部通过：中英文时间轴、点击回放、自动滚动、实时“识别中”行、录音时间轴 helper、`last-transcription` 完成状态、不可解码 WAV 的 `error` 状态。
+- **APK 静态校验**：`APK_CHECK_OK` —— 包名/版本 1.5.1 (12)、targetSdk 35、精确 6 权限不变、`RecordingProvider` 属性不变、v2+v3 签名与证书 `b2f72800…65c7`、zipalign、无模型、32 条目、包内页面/模型清单/5 份文档与仓库一致、包内 CHANGELOG 当前版本行匹配 1.5.1/12。
+- **可复现构建**：同一源码连续两次构建 5 个阶段与最终 APK 全部 identical（`REPRODUCIBLE_OK`）；最终 866,734 字节 / `c9a93c7c…`。
+
+### B. 实现与数据流
+
+- **原生设置**（`AppSettings.java`）：SharedPreferences `settings` 新增 `ctx_title`（上限 2,000）、`ctx_description`（10,000）、`ctx_caption`（10,000）、`ctx_score`（float，默认 1.5，允许 0.5–3.0）。保存/读取均 trim 与截断；越界强度回退 1.5；`clearRecognitionContext` 删除这 4 个键；`recognitionContextJson` 输出 `{title, description, caption, score}`。未新增任何权限。
+- **设置界面**（`MainActivity.showRecognitionContextDialog`）：菜单新增“识别上下文（热词 / 术语）[· 已设置]”；对话框含本机处理说明、3 个多行输入框、强度输入框与“保存 / 清空已保存 / 取消”。强度为空/非数字/越界时提示且不关闭对话框；保存与清空均写诊断日志（仅字符数与强度）。
+- **桥与页面**（`NativeBridge.getRecognitionContext` → `window.__tinyasrGetContext()`）：页面每次 start/replay/file 前通过 JS 桥实时读取本机设置，并把 `context` 放入 `worker.postMessage`。`__tinyasrSetContext(ctx)` 提供测试用覆盖值；无桥且无覆盖值时返回空上下文。
+- **Worker**（`prepare_web_assets.py` 注入 `worker-src`）：`contextPtr`/`applyContext` 把字符串经 `cstr()` 写入 WASM 内存（空字段传 NULL），`score` 非正数传 0（引擎默认 1.5）；`start` 与 `replay` 在 `newSession()` 后、`file` 在 `tinyasr_file_new()` 后立即调用对应 `*_set_context`，并在 `finally` 释放临时字符串。应用后回传 `{type:"context", kind, titleChars, descriptionChars, captionChars, score}`；页面 `onWorker` 记录 `window.__tinyasrLastContext` 并通过 `__tinyasrLog` 写 `[context] engine applied; …`。WASM 二进制未改动。
+- **日志与隐私**：日志只有字符数/强度/kind（如 `[ctx] page read recognition context; titleChars=18, descriptionChars=19, captionChars=13, score=2.0`、`[context] engine applied; kind=file, titleChars=18, descriptionChars=19, captionChars=13, score=2`），不记录上下文正文，也不写入录音文件或导出。
+
+### C. 模拟器实测（Android 15 API 35、WebView 124、`-no-audio`、1080×2340、density 420）
+
+1. **安装与版本**：`adb install -r dist\TinyASR-Android-1.5.1.apk`（覆盖旧 1.5.0）成功；启动日志 `TinyASR Android version=1.5.1 (12)`、`准备就绪`。
+2. **菜单与对话框**：菜单显示“识别上下文（热词 / 术语）”（未设置无后缀）；打开后标题“识别上下文（热词 / 术语）”，含 4 段说明、3 个多行输入框（关键词 / 补充说明 / 相关文本）、强度输入框（预填 `1.5`）与按钮“清空已保存 / 取消 / 保存”，界面在 1080×2340 上完整可见。
+3. **非法强度校验**：把强度改为 `9.0` 后点“保存”，对话框保持打开（未被关闭）——与应用校验 `0.5–3.0` 一致（提示 Toast 不进入 uiautomator 文本树）。
+4. **保存**：用 adb 输入 ASCII 文本：关键词 `TinyASR alpha beta`（18 字符）、补充说明 `offline speech test`（19）、相关文本 `hello context`（13）、强度 `2.0`；点“保存”后对话框关闭，日志 `[ctx] recognition context saved; titleChars=18, descriptionChars=19, captionChars=13, score=2.0`；再次打开菜单显示 `识别上下文（热词 / 术语） · 已设置`。
+5. **持久化**：强制停止并重启应用后菜单仍显示“已设置”，重新打开对话框 4 个字段值与保存时完全一致（`TinyASR alpha beta` / `offline speech test` / `hello context` / `2.0`）；覆盖安装后续构建（`adb install -r`）并重启后字段仍保留。
+6. **文件转写实际生效**：用 `ACTION_SEND` 分享 `file:///data/data/com.tinyasr.mobile/files/tl_en.wav`（253,486 字节真实英文 TTS）到应用；日志依次出现
+   - `[ctx] page read recognition context; titleChars=18, descriptionChars=19, captionChars=13, score=2.0`
+   - `[context] engine applied; kind=file, titleChars=18, descriptionChars=19, captionChars=13, score=2`
+   - `[page-status] 完成（English）：本机速度约为实时的 2.8 倍…`
+   说明页面从原生设置读取的上下文经 Worker 传到了 WASM `tinyasr_file_set_context`，文件转写正常完成。
+7. **清空**：重新打开对话框点“清空已保存”，对话框关闭，日志 `[ctx] recognition context cleared`；菜单项恢复为无“已设置”后缀。
+8. **未在设备上执行**：真实麦克风录音的 `start` 路径与自动语言切换的 `replay` 路径（ATD 静音且无真实麦克风；由 Chrome E2E 直接向 Worker 发 `start`/`replay` 并在真实 WASM 上验证）；中文/Unicode 文本的设备端输入（设备对话框用 ASCII 字段验证，中文标题仅在 Chrome E2E 经页面 hook 验证）；识别准确率提升的人工样本对比（见 D）；输入框上限 2,000/10,000 字符的边界仅在代码层与读取逻辑保证（未在设备上粘贴超长文本）；设置界面在极小屏/大字体下的布局（默认字号验证）。
+
+9. **最终构建复验**：安装最终 APK（`c9a93c7c…`）后启动，日志 `version=1.5.1 (12)`、`准备就绪`；应用内“版本更新信息”显示 `当前 1.5.1 (12)`；在“识别上下文”保存关键词 `final test`（10 字、强度默认 1.5）后分享导入 `tl_en.wav`，日志 `[ctx] page read recognition context; titleChars=10, descriptionChars=0, captionChars=0, score=1.5`、`[context] engine applied; kind=file, titleChars=10, descriptionChars=0, captionChars=0, score=1.5`、`完成（English）：本机速度约为实时的 3.6 倍…`。C 节第 2–7 项在中间构建 `b62f1052…` 上完成，该构建与最终构建的 Java 代码、页面（`4e23fe22…` / 92,748 字节）和权限完全相同，最终构建仅同步了包内 CHANGELOG / PRIVACY / CHANGES 文档。
+
+### D. 已知限制与待验证
+
+- **准确率收益未验证**：本版只保证“上下文保存/读取正确、三条路径都调用真实 WASM set_context、空上下文不启用、识别不崩溃/结果仍正常”。热词/术语偏置对真实语音（尤其专名、同音词）的准确率增益需按 `DEVICE-VALIDATION.md` D-C3 用 5–10 个专名样本人工对比（同一音频无上下文 vs 有上下文 score 1.5/2.0/2.5），模拟器与 E2E 不能量化收益。
+- **生效时机**：上下文在会话/文件创建时应用；修改对下一次录音、语言切换重放、文件转写/重新转写生效，不改变正在进行的会话。
+- **应用侧上限**：关键词 2,000 字符、补充说明与相关文本各 10,000 字符；偏置强度 0.5–3.0（非法输入被拒绝/读取时回退 1.5）；引擎会自动过滤单 BPE 片段常用词，不保证所有专名都能纠正。
+- **隐私**：上下文仅保存在本机 SharedPreferences 并传给本机 WASM；不写入录音 `.json`、不导出、不上传；日志仅记录字符数与强度。
+- **真机 39 项未执行**：本环境无实体设备，全部设备证据来自 Android 15 ATD 静音模拟器；真实麦克风、MediaPlayer 实际出声与路由、第三方应用接收分享、后台继续/通知、Android 8–9 回退、鸿蒙/卓易通原生回退及识别上下文真机行为均待实体设备确认（见 `DEVICE-VALIDATION.md`）。
+- 其余限制同 v1.5.0：重新转写替换页面结果；版本上限 10、正文 200,000 字符、时间轴 4,000 条、超时 180 秒；多片段合并 SRT 固定 500 ms 间隔、不做静音对齐；单文件 SRT/VTT 仅当前片段；字幕文件分享依赖接收应用；离线内置更新日志；单线程 WASM；可复现构建仅同机同工具链验证。
+
+## v1.5.0 验证摘要（历史｜2026-12-29｜语音记录工作台：转写版本、重新转写、批量字幕与字幕文件分享）
 
 最终 APK：`858,542` 字节，SHA-256 `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd`（versionCode 11，versionName 1.5.0，证书指纹同 1.1.x，可覆盖升级；权限仍为原来的 6 项）。
 
@@ -660,26 +747,28 @@ E2E_OK
 
 ## 6. 尚未覆盖 / 已知限制
 
-- 实体真机未执行：真实麦克风采集与重新转写、MediaPlayer 实际出声与音频路由、第三方应用接收字幕文件分享、后台继续/通知、Android 8–9 回退、鸿蒙/卓易通原生回退等共 35 项见 `DEVICE-VALIDATION.md`（状态均为待验证）。
-- 模拟器（ATD、`-no-audio`）无 DocumentsUI、无声音输出、无第三方文本/字幕接收应用：文件选择器交互、实际听感、第三方分享接收未在模拟器验证；文件转写由主机 Chrome 使用最终 APK 内同一页面做中英文 E2E。
+- 实体真机未执行：真实麦克风采集与重新转写、MediaPlayer 实际出声与音频路由、第三方应用接收字幕文件分享、后台继续/通知、Android 8–9 回退、鸿蒙/卓易通原生回退、识别上下文的真实麦克风/重放与准确率增益等共 **39 项**见 `DEVICE-VALIDATION.md`（状态均为待验证）。
+- 模拟器（ATD、`-no-audio`）无 DocumentsUI、无声音输出、无第三方文本/字幕接收应用：文件选择器交互、实际听感、第三方分享接收未在模拟器验证；文件转写由主机 Chrome 使用最终 APK 内同一页面做中英文 E2E。识别上下文的设备端验证使用 ASCII 字段 + 真实 TTS 文件转写，中文标题仅在 Chrome E2E 通过页面 hook 验证。
 - 多片段合并 SRT 的片段间偏移（固定 500 ms、按片段顺序累加、不做静音对齐）由 JVM 单测覆盖，未在设备上做多片段播放对齐；ZIP 在设备上仅验证单片段（`part-01`）。
 - 重新转写使用当前页面语言/模型设置并替换页面结果；上限 10 个版本/200,000 字符/4,000 条时间轴/180 秒超时；静音录音不生成版本。
+- 识别上下文仅验证传参与 WASM 调用成功，实际准确率增益未量化；上下文不写入录音文件/导出；只能影响本机识别，空内容不启用。
 - 版本更新信息为离线内置 `CHANGELOG.md`，未接入在线检查更新；仍为单线程 WASM；可复现构建仅在当前机器/工具链/签名密钥下验证。
 
-## 7. 最终校验和（当前 v1.5.0 交付）
+## 7. 最终校验和（当前 v1.5.1 交付）
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `dist/TinyASR-Android-1.5.0.apk` | 858,542 字节 | `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd` |
-| `assets/licenses/CHANGELOG.md`（包内） | 含 1.5.0 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：1.5.0（versionCode 11）”） |
+| `dist/TinyASR-Android-1.5.1.apk` | 866,734 字节 | `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f` |
+| `assets/licenses/CHANGELOG.md`（包内） | 含 1.5.1 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：1.5.1（versionCode 12）”） |
 | `assets/licenses/PRIVACY.md`、`CHANGES.md`、`THIRD_PARTY_NOTICES.md`、`tinyasr-LICENSE.txt` | — | 与仓库对应文件同步（`APK_CHECK_OK` 校验） |
 | `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056` |
-| `app/src/main/assets/web/index.html` | 90,289 字节 | 与包内一致；SHA-256 `c957b3c3d4618c520a3461711de605d69f6a65f22f92f6a3784b7f830f9f5ce5` |
-| 测试 | 110 项断言 + E2E | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 + `MANIFEST_CHECK_OK` + `E2E_OK` |
-| 发布门禁 | `tools/ci.ps1 -CheckRepro` | `CI_OK`：`PATCH_TEST_OK`（35 必需 + 9 禁止标记）+ `APK_CHECK_OK` + 两次构建 5 阶段全部 identical（`REPRODUCIBLE_OK`） |
+| `app/src/main/assets/web/index.html` | 92,748 字节 | 与包内一致；SHA-256 `4e23fe22bc261c8c9c0072f0b244dff9e51c76a240710efeda1df6c68fb3b682` |
+| 测试 | 110 项断言 + E2E | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 + `MANIFEST_CHECK_OK` + `E2E_OK`（含上下文 file/session 与清空断言） |
+| 发布门禁 | `tools/ci.ps1 -CheckRepro` | `CI_OK`：`PATCH_TEST_OK`（39 必需 + 9 禁止标记）+ `APK_CHECK_OK` + 两次构建 5 阶段全部 identical（`REPRODUCIBLE_OK`） |
 | 签名证书（SHA-256） | — | `b2f7280033e7a71af466f9129d1d3188e5d1d2434ffaf0508fcaec12994f65c7`（同 1.1.x 起） |
-| 归档：`dist/old/TinyASR-Android-1.4.3.apk` | 846,254 字节 | `014cbe66be17bf1410cc21f9eb879f71ec58dbc7cf9cde17cb21e3b26e646a47`（v1.4.3 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.5.0.apk` | 858,542 字节 | `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd`（v1.5.0 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.4.3.apk` | 846,254 字节 | `014cbe66be17bf1410cc21f9eb879f71ec58dbc7cf9cde17cb21e3b26e646a47` |
 | 归档：`dist/old/TinyASR-Android-1.4.2.apk` | 846,254 字节 | `a33a99b6390b829f2b059af62df1478e9b589b53fbfd44b9efe2805b5f2459ec`（同源 1.4.2 可复现重建；原始 `108ed6b4…` 见 §v1.4.3） |
 | 归档：`dist/old/TinyASR-Android-1.4.1.apk` | 838,062 字节 | `345ff09b71c5620cefe2b21af80f663fd6b7a94b737bc8d3fd5a0d5a5efccd98` |
 
-历史版本校验和与验证记录见上文 §v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.4.3）归档在 `dist/old/`。
+历史版本校验和与验证记录见上文 §v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.5.0）归档在 `dist/old/`。
