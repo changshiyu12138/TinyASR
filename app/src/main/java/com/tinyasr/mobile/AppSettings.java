@@ -81,6 +81,17 @@ final class AppSettings {
         prefs(c).edit().putInt(KEY_REC_KEEP, Math.max(0, count)).apply();
     }
 
+    // ------------------------------------------------------------------ v1.6.1 UI language
+
+    /** UI language preference: "auto" (follow the system), "zh" or "en". */
+    static String uiLanguage(Context c) {
+        return UiLocale.normalize(prefs(c).getString(UiLocale.PREF_KEY, UiLocale.AUTO));
+    }
+
+    static void setUiLanguage(Context c, String value) {
+        prefs(c).edit().putString(UiLocale.PREF_KEY, UiLocale.normalize(value)).apply();
+    }
+
     // ------------------------------------------------------------------ v1.5.1 recognition context
 
     static String contextTitle(Context c) {

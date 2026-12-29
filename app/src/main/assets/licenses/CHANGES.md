@@ -5,8 +5,8 @@
 - 修改者：TinyASR Android 项目（非官方 Android 封装）
 - 修改日期：2026-12-28 ～ 2026-12-29
 - 原始文件：`tinyasr/web/index.html`，来自 https://github.com/dkaraush/tinyasr 提交 `39021c5`（main 分支）
-- 原始文件位置：上游仓库 `web/index.html`；本应用修改产物位于 `app/src/main/assets/web/index.html`
-- 可复现的修改脚本：`tools/prepare_web_assets.py`（对上游 `web/index.html` 逐项应用补丁、注入附加脚本/CSS 并写出产物）
+- 原始文件位置：上游仓库 `web/index.html`；本应用修改产物位于 `app/src/main/assets/web/index.html`（简体中文）与 `app/src/main/assets/web/index_en.html`（English）
+- 可复现的修改脚本：`tools/prepare_web_assets.py` 对上游 `web/index.html` 逐项应用补丁、注入附加脚本/CSS 并写出中文产物；再由 `tools/web_i18n_en.json` 的 96 条有序替换把中文产物转换为英文产物（英文页不新增网络/算法逻辑）
 - 原始文件本身在本仓库/分发包中未直接附带；请从上游仓库按上述提交获取原始版本以便对比。
 
 ## 修改内容
@@ -29,7 +29,10 @@
 12. **文件转写结果状态钩子（v1.5.0）**：在 `transcribeFile` 开始时把 `window.__tinyasrLastTranscription` 设为 `{state:"busy"}`，在 `onWorker` 的 `filedone` 分支写入 `{state:"done", lang, text, timeline}`（复用 `__tinyasrGetPlainText()` 与时间轴 helper），在 `m.type === "error"` 分支与 `transcribeFile` 的 `catch` 中写入 `{state:"error", error}`；helper 新增 `window.__tinyasrGetLastTranscriptionEncoded()` 返回 `encodeURIComponent(JSON.stringify(...))`，并在 `__tinyasrImportSharedFile` 的失败回调中把状态置为 `error`。其余页面逻辑与 v1.4.2 相同。
 13. **识别上下文（热词/术语）偏置（v1.5.1）**：注入 `window.__tinyasrGetContext()`（优先返回 `window.__tinyasrSetContext()` 设置的测试用覆盖值，否则通过原生桥 `tinyasrAndroid.getRecognitionContext()` 读取本机设置）并在 `worker.postMessage` 的 `start` / `replay` / `file` 三条消息附带 `context`；`worker-src` 增加 `contextPtr` / `applyContext`，在 `newSession()`（`start` 与 `replay`）及 `tinyasr_file_new()`（`file`）之后调用 `tinyasr_session_set_context` / `tinyasr_file_set_context`（UTF-8 临时 C 字符串，空字段传 NULL，score=0 使用引擎默认，`finally` 释放），并回传 `{type:"context", kind, titleChars, descriptionChars, captionChars, score}`；页面 `onWorker` 处理该消息并记录 `window.__tinyasrLastContext` 与诊断日志（只记字符数/强度，不记正文）。WASM 二进制与识别算法未改。
 14. **下载错误提示与错误响应体（v1.6.0）**：重写 `fetchModelFile` 的错误分支：先读取 `.gz` 响应的可读错误体；若 `.gz` 请求不是 404 则直接抛出（不再回退请求未打包的明文 `.onnx/.tzf` 文件），仅 404 时再回退并同样读取错误体；`getModel` 的下载失败提示对含“存储/空间/storage/Wi‑Fi/wifi/取消/cancel/无网络/no network”的错误不再追加“请检查网络后重试”。其余页面逻辑与 v1.5.1 相同。
-15. **未修改内容**：上游算法、WASM 二进制、识别逻辑、模型文件与 `web/tinyasr*.wasm` 均保持上游提交 `39021c5` 的原始内容；本应用打包的 `tinyasr.wasm`、`tinyasr-relaxed.wasm` 未做改动。
+15. **界面语言与英文页面（v1.6.1）**：`prepare_web_assets.py` 从同一上游页面生成 `index_en.html`：把 `lang` 改为 `en`，标题/按钮/提示/状态/错误/模型显示名等全部界面文案转换为英文（`tools/web_i18n_en.json`）；功能补丁（CSP、麦克风回退、诊断转发、时间轴与字幕 helper、结果状态钩子、识别上下文、下载错误体读取、分享导入等）与中文页相同。新增原生界面语言检测与手动切换（`UiLocale`/`UiText`）及 `values-en` 字符串资源；`WebAssetServer` 按界面语言选择中/英文页面。未修改上游算法、WASM 二进制或模型。
+16. **未修改内容（截至 v1.6.1）**：上游识别算法、模型文件与 `web/tinyasr*.wasm` 在 v1.6.1 前均保持上游提交 `39021c5` 的原始内容。**v1.6.2 起对 WASM 的长录音补丁见第 17 项。**
+17. **WASM 长录音补丁与重编（v1.6.2）**：上游 `tinyasr/src/session.rs` 在 v1.6.2 应用一处补丁（`tools/patches/tinyasr-session-overdue.patch`）：在 `Session::frame()` 的实时重解码条件中加入 `overdue = pos - open0 >= CAP && pos - full_at >= CAP / 4`，当未提交区达到 20 秒且新增音频达到 5 秒时不再等待随上次解码耗时增长的 `gap`，强制重解码让 `commit` 切回。该修补对应上游 issue #72（慢设备未提交区、解码耗时与内存无界增长），不改变模型、API、输出格式或快速设备的解码路径。使用上游 `web/build.sh` 的单线程命令（`wasm32-unknown-unknown`，stable Rust 1.95，`-C target-feature=+simd128` 与 `+simd128,+relaxed-simd`）重编并替换：`tinyasr.wasm` 888,359 字节 / `695bb665c40e18a30579fcbe01fa753fda687ef22933d332fdd4cddfb3967df5`；`tinyasr-relaxed.wasm` 884,445 字节 / `bda9254db19b906ba47c950614d88dbb570094cb3e3a6da029bf3a999e2bfc67`（原 885,977 / 881,201 字节）。仅打包单线程构建；未改 `tinyasr-mt*`。
+18. **引擎错误恢复与诊断快照（v1.6.2）**：`worker-src` 的 `catch` 随 `{type:"error"}` 附带 `diag`（WASM 内存字节数、是否存在活跃 session、已加载模型数）；`onWorker` 的 error 分支调用 `window.__tinyasrEngineError(m.text, m.diag)`；Android 注入脚本包装 `engineWorker`，为识别 Worker 增加 `error`/`messageerror` 监听（语言检测 Worker 错误仅记录并停用 LID），并接管 `worker.onmessage`。`__tinyasrEngineError` 停止录音（`recording=null`、`closeMic`、清计时/按钮/录音标记）、把未提交的 `openW`/`tail` 并入当前转写并结束“识别中”、创建回放 URL、通过 `tinyasrAndroid.onEngineError(message, wasRecording)` 通知原生弹窗；随后终止旧 Worker、`ready=false`、清空模型加载表，`__tinyasrRecoverEngine` 重新获取 WASM/VAD/tinypar 并创建 Worker，ready 后恢复按钮并提示。新增 `window.__tinyasrDiagnosticSnapshot()`、`__tinyasrGetDiagnosticEncoded()`（页面就绪/引擎/恢复次数/录音秒数与采样数/转写字数/时间轴段数/最近错误/Worker 内存字节数等，不含转写正文与音频）与 `__tinyasrSimulateEngineError()` 测试钩子。其余页面逻辑与 v1.6.1 相同。
 
 ## 本应用新增代码的许可
 
@@ -37,4 +40,4 @@
 
 ## 对应源码获取
 
-如需与 APK 精确对应的源码：请使用本项目目录（含生成后的 `app/src/main/assets/web/index.html`、`tools/prepare_web_assets.py`、`app/src/main/assets/model-manifest.json`）或发布页附带的 `TinyASR-Android-<version>-source.zip`；上游对应源码为 https://github.com/dkaraush/tinyasr 提交 `39021c5`。
+如需与 APK 精确对应的源码：请使用本项目目录（含生成后的 `app/src/main/assets/web/index.html`、`index_en.html`、`tools/prepare_web_assets.py`、`tools/web_i18n_en.json`、`tools/ui_i18n_en.json`、`app/src/main/assets/model-manifest.json`）或发布页附带的 `TinyASR-Android-<version>-source.zip`；上游对应源码为 https://github.com/dkaraush/tinyasr 提交 `39021c5`，并应用本仓库的 `tools/patches/tinyasr-session-overdue.patch` 以生成 APK 中的 WASM。重建命令见 `docs/DEVELOPMENT.md`。

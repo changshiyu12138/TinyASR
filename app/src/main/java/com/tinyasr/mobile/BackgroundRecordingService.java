@@ -1,5 +1,7 @@
 package com.tinyasr.mobile;
 
+import static com.tinyasr.mobile.UiText.t;
+
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -31,6 +33,11 @@ public class BackgroundRecordingService extends Service {
     public void onCreate() {
         super.onCreate();
         createChannel();
+    }
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(UiLocale.wrap(base));
     }
 
     @Override
@@ -75,8 +82,8 @@ public class BackgroundRecordingService extends Service {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "录音转写", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("切到后台继续录音时显示的常驻通知");
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, t("录音转写"), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(t("切到后台继续录音时显示的常驻通知"));
             ch.setShowBadge(false);
             ch.setSound(null, null);
             nm.createNotificationChannel(ch);
@@ -99,14 +106,14 @@ public class BackgroundRecordingService extends Service {
         Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        b.setContentTitle("TinyASR 正在后台录音")
-                .setContentText("点此返回应用；转写仍在本机进行")
+        b.setContentTitle(t("TinyASR 正在后台录音"))
+                .setContentText(t("点此返回应用；转写仍在本机进行"))
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_menu_close_clear_cancel, "停止录音", stop).build());
+                        android.R.drawable.ic_menu_close_clear_cancel, t("停止录音"), stop).build());
         if (Build.VERSION.SDK_INT >= 21) b.setCategory(Notification.CATEGORY_SERVICE);
         return b.build();
     }

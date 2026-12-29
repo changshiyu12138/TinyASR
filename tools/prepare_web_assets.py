@@ -18,6 +18,26 @@ def must_replace(text, old, new, count=1):
         raise SystemExit(f"replacement mismatch ({found} != {count}): {old[:80]!r}")
     return text.replace(old, new)
 
+def make_english_page(html):
+    """v1.6.1: produce the English UI variant from the generated Chinese page.
+
+    tools/web_i18n_en.json is an ordered list of [old, new] replacements covering every visible
+    Chinese string (static HTML, JS status templates, model display names). The result must contain
+    no CJK characters; code comments and the Chinese sentence-end regex keep their punctuation.
+    """
+    import json
+    path = os.path.join(ROOT, "tools", "web_i18n_en.json")
+    pairs = json.load(open(path, encoding="utf-8"))
+    out = html
+    for old, new in pairs:
+        if old not in out:
+            raise SystemExit(f"English page replacement not found: {old[:80]!r}")
+        out = out.replace(old, new)
+    rem = [line for line in out.splitlines() if re.search(r"[\u4e00-\u9fff]", line)]
+    if rem:
+        raise SystemExit("English page still contains CJK text: " + rem[0][:120])
+    return out
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="Generate the Android app web assets from the upstream TinyASR page.")
@@ -81,7 +101,8 @@ def main(argv=None):
     html = must_replace(html,
         '    status("Error: " + esc(m.text));\n',
         '    status("Error: " + esc(m.text));\n'
-        '    try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(m.text || "") }; } catch (e) {}\n')
+        '    try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(m.text || "") }; } catch (e) {}\n'
+        '    try { if (window.__tinyasrEngineError) window.__tinyasrEngineError(m.text, m.diag); } catch (e) {}\n')
     html = must_replace(html,
         '  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); }\n}\n$("file").onchange',
         '  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(err && err.message || err) }; } catch (e) {} }\n}\n$("file").onchange')
@@ -146,6 +167,20 @@ function applyContext(kind, target, ctx) {
     html = must_replace(html,
         'worker.postMessage({ type: "file", file, x, lang: code(file, L) }, [x.buffer]);',
         'worker.postMessage({ type: "file", file, x, lang: code(file, L), context: window.__tinyasrGetContext() }, [x.buffer]);')
+
+    # v1.6.2: attach engine diagnostics (WASM memory size, session/model counts) to worker errors.
+    html = must_replace(html,
+        '  } catch (err) { postMessage({ type: "error", text: String(err && err.stack || err) }); }\n',
+        '  } catch (err) {\n'
+        '    var __diag = null;\n'
+        '    try { __diag = { wasmMemoryBytes: (typeof MEM !== "undefined" && MEM && MEM.buffer) ? MEM.buffer.byteLength : 0, sessionActive: !!S, modelCount: Object.keys(models).length }; } catch (e) {}\n'
+        '    postMessage({ type: "error", text: String(err && err.stack || err), diag: __diag });\n'
+        '  }\n')
+
+    # v1.6.2: route the page's worker error/ready handling through the recovery wrapper when present.
+    html = must_replace(html,
+        '  worker = engineWorker("worker-src");\n  worker.onmessage = onWorker;\n',
+        '  worker = engineWorker("worker-src");\n  worker.onmessage = (window.__tinyasrOnWorker || onWorker);\n')
 
     # v1.6.0: surface the server's readable error body (e.g. storage precheck) in the page.
     html = must_replace(html,
@@ -912,6 +947,252 @@ main > h1, main > .sub { display: none; }
     log('INFO', 'page', 'v1.2 ui enhancements installed');
   } catch (e) { log('WARN', 'page', 'ui enhancement failed: ' + e); }
 
+  // ---- v1.6.2: engine failure recovery + diagnostics snapshot ----
+  var ENGINE = {
+    booted: false,
+    dead: false,
+    recovering: false,
+    recoveringPromise: null,
+    recoveries: 0,
+    lastError: "",
+    lastErrorAt: "",
+    lastWorker: null,
+    errors: []
+  };
+  function engineDiagNow() { try { return new Date().toISOString(); } catch (e) { return ""; } }
+  function engineAudioSamples() {
+    var n = 0;
+    try { for (var i = 0; i < recAudio.length; i++) n += recAudio[i].length; } catch (e) {}
+    return n;
+  }
+  function engineTranscriptChars() {
+    try { return window.__tinyasrGetPlainText ? window.__tinyasrGetPlainText().length : 0; } catch (e) { return 0; }
+  }
+  function engineIsRecording() {
+    try { return !!(typeof recording !== "undefined" && recording); } catch (e) { return false; }
+  }
+  function engineRememberError(text, wasRecording, workerDiag) {
+    var rec = { at: engineDiagNow(), wasRecording: !!wasRecording, wasFile: false, text: String(text || "").slice(0, 4000) };
+    try { rec.wasFile = (typeof fileMode !== "undefined" && !!fileMode); } catch (e) {}
+    if (workerDiag && typeof workerDiag === "object") rec.worker = workerDiag;
+    ENGINE.lastError = String(text || "").slice(0, 4000);
+    ENGINE.lastErrorAt = rec.at;
+    ENGINE.lastWorker = (workerDiag && typeof workerDiag === "object") ? workerDiag : null;
+    ENGINE.errors.push(rec);
+    if (ENGINE.errors.length > 8) ENGINE.errors.shift();
+  }
+  function engineFinalizePartialText() {
+    try {
+      if ((openW.length || tail.length) && paras.length) {
+        var p = paras[paras.length - 1];
+        if (p) {
+          for (var i = 0; i < openW.length; i++) p.push(openW[i]);
+          for (var j = 0; j < tail.length; j++) p.push(tail[j]);
+        }
+      }
+      openW = [];
+      tail = [];
+      if (typeof renderFrozen === "function") renderFrozen();
+      if (typeof show === "function") show();
+    } catch (e) { log("WARN", "engine", "finalize partial text: " + e); }
+  }
+  function engineAttachPlayback() {
+    try {
+      if (!recAudio.length) return;
+      var pi = paras.length - 1;
+      if (pi < 0 || !paras[pi] || !paras[pi].length) return;
+      if (!paraSrc[pi]) paraSrc[pi] = URL.createObjectURL(wav(recAudio));
+      var pl = $("player");
+      pl.src = paraSrc[pi];
+      pl.dataset.p = String(pi);
+      pl.style.display = "block";
+      pl.style.height = "54px";
+      pl.style.background = "transparent";
+    } catch (e) { log("WARN", "engine", "attach playback: " + e); }
+  }
+  window.__tinyasrEngineError = function (text, workerDiag) {
+    var msg = String(text == null ? "unknown engine error" : text);
+    if (ENGINE.recovering) {
+      log("WARN", "engine", "engine failed while recovering; retrying: " + msg.slice(0, 300));
+      ENGINE.recovering = false;
+      ENGINE.recoveringPromise = null;
+      try { if (typeof worker !== "undefined" && worker) { worker.onmessage = null; worker.terminate(); } } catch (e) {}
+      try { setTimeout(function () { window.__tinyasrRecoverEngine(); }, 800); } catch (e) {}
+      return;
+    }
+    if (ENGINE.dead) {
+      log("WARN", "engine", "duplicate engine error ignored: " + msg.slice(0, 300));
+      return;
+    }
+    var wasRecording = engineIsRecording();
+    var wasFile = false;
+    try { wasFile = !!(typeof fileMode !== "undefined" && fileMode); } catch (e) {}
+    ENGINE.dead = true;
+    engineRememberError(msg, wasRecording, workerDiag);
+    log("ERROR", "engine", "ENGINE FAILURE wasRecording=" + wasRecording + " wasFile=" + wasFile
+      + " audioSamples=" + engineAudioSamples() + " transcriptChars=" + engineTranscriptChars()
+      + (workerDiag ? " worker=" + JSON.stringify(workerDiag) : "") + "\n" + msg.slice(0, 3500));
+    try { if (window.tinyasrAndroid && tinyasrAndroid.onEngineError) tinyasrAndroid.onEngineError(msg.slice(0, 4000), wasRecording); } catch (e) {}
+    if (wasRecording) {
+      var r = recording;
+      recording = null;
+      try { if (r && r.rec) r.rec.done = true; } catch (e) {}
+      try { if (r) closeMic(r); } catch (e) { log("WARN", "mic", "engine error closeMic: " + e); }
+      engineFinalizePartialText();
+      engineAttachPlayback();
+      try { $("mic").textContent = "● 开始录音"; $("mic").classList.remove("on"); } catch (e) {}
+      try { $("save").hidden = !recAudio.length; } catch (e) {}
+      try { if (window.tinyasrAndroid && tinyasrAndroid.setRecordingActive) tinyasrAndroid.setRecordingActive(false); } catch (e) {}
+      try { if (window.tinyasrAndroid && tinyasrAndroid.onRecordingStopped) tinyasrAndroid.onRecordingStopped(); } catch (e) {}
+    } else {
+      engineFinalizePartialText();
+      try { if (window.tinyasrAndroid && tinyasrAndroid.setRecordingActive) tinyasrAndroid.setRecordingActive(false); } catch (e) {}
+    }
+    try {
+      window.__tinyasrLastTranscription = {
+        state: "error",
+        lang: (wasFile && typeof theLang === "function") ? theLang() : "",
+        text: (typeof window.__tinyasrGetPlainText === "function") ? window.__tinyasrGetPlainText() : "",
+        timeline: (typeof window.__tinyasrTimelineData === "function") ? window.__tinyasrTimelineData() : null,
+        error: msg
+      };
+    } catch (e) {}
+    try { if (typeof worker !== "undefined" && worker) { worker.onmessage = null; worker.onerror = null; worker.terminate(); } } catch (e) {}
+    try { ready = false; } catch (e) {}
+    try { if (typeof busy === "function") busy(true); } catch (e) {}
+    try {
+      status(wasRecording ? "识别引擎出错，录音已停止，已保留已识别的文字。正在恢复引擎…" : "识别引擎出错，正在恢复引擎…");
+    } catch (e) {}
+    window.__tinyasrRecoverEngine();
+  };
+  window.__tinyasrSimulateEngineError = function (text) {
+    window.__tinyasrEngineError(text || "simulated engine failure (RuntimeError: unreachable)", { kind: "simulated" });
+  };
+  window.__tinyasrRecoverEngine = function () {
+    if (ENGINE.recoveringPromise) return ENGINE.recoveringPromise;
+    ENGINE.recovering = true;
+    ENGINE.dead = true;
+    try { for (var k in loaded) delete loaded[k]; } catch (e) {}
+    try { for (var k2 in loading) delete loading[k2]; } catch (e) {}
+    var attempt = 0;
+    function start() {
+      attempt++;
+      return Promise.all([
+        pick("tinyasr"),
+        fetchModelFile(BASE + "silero_vad.onnx").then(function (r) { return r.arrayBuffer(); }).then(gunzip),
+        fetchModelFile(BASE + "tinypar.tpar").then(function (r) { return r.arrayBuffer(); }).then(gunzip).catch(function () { return null; }),
+        threads > 1 ? pick("tinyasr-mt").catch(function () { return null; }) : null
+      ]).then(function (a) {
+        var wasm = a[0], vad = a[1], para = a[2], mt = a[3];
+        var w = engineWorker("worker-src");
+        worker = w;
+        w.onmessage = window.__tinyasrOnWorker;
+        w.postMessage({ type: "init", wasm: wasm, vad: vad, para: para, mt: mt, threads: threads, helper: $("helper-src").textContent },
+          [wasm, vad].concat(para ? [para] : []).concat(mt ? [mt] : []));
+        ENGINE.recoveries++;
+        log("INFO", "engine", "recovery worker created; attempt=" + attempt + ", recoveries=" + ENGINE.recoveries);
+      }).catch(function (err) {
+        log("ERROR", "engine", "recovery attempt " + attempt + " failed: " + (err && err.message || err));
+        if (attempt < 3) return new Promise(function (resolve) { setTimeout(resolve, 1500); }).then(start);
+        ENGINE.recovering = false;
+        ENGINE.recoveringPromise = null;
+        try { status("引擎恢复失败，请重新打开应用。可在“菜单 → 诊断日志 → 下载诊断”导出诊断包。"); } catch (e) {}
+      });
+    }
+    ENGINE.recoveringPromise = start();
+    return ENGINE.recoveringPromise;
+  };
+  var origTinyasrOnWorker = window.onWorker;
+  window.__tinyasrOnWorker = function (ev) {
+    var m = (ev && ev.data) || {};
+    if (typeof origTinyasrOnWorker === "function") origTinyasrOnWorker(ev);
+    if (m.type === "ready") {
+      var wasRecovering = ENGINE.recovering;
+      ENGINE.booted = true;
+      ENGINE.dead = false;
+      ENGINE.recovering = false;
+      ENGINE.recoveringPromise = null;
+      if (wasRecovering) {
+        log("INFO", "engine", "engine ready after recovery; recoveries=" + ENGINE.recoveries);
+        try { status("识别引擎已恢复，已保留已识别的文字。请重新开始录音或选择文件。"); } catch (e) {}
+      }
+    }
+  };
+  (function () {
+    if (typeof window.engineWorker !== "function") return;
+    var orig = window.engineWorker;
+    window.engineWorker = function (id) {
+      var w = orig(id);
+      if (id === "worker-src") {
+        w.addEventListener("error", function (ev) {
+          try { ev.preventDefault(); } catch (e) {}
+          log("ERROR", "worker", "uncaught worker error: " + (ev.message || ev.error || "unknown"));
+          window.__tinyasrEngineError("Worker uncaught error: " + (ev.message || String(ev.error || "unknown")), { kind: "worker.onerror" });
+        });
+        w.addEventListener("messageerror", function () {
+          window.__tinyasrEngineError("Worker messageerror", { kind: "worker.onmessageerror" });
+        });
+      } else if (id === "lid-src") {
+        w.addEventListener("error", function (ev) {
+          try { ev.preventDefault(); } catch (e) {}
+          log("WARN", "tinylid", "language detector worker error: " + (ev.message || ev.error || "unknown"));
+          try { lid = null; } catch (e) {}
+        });
+      }
+      return w;
+    };
+  })();
+  window.__tinyasrDiagnosticSnapshot = function () {
+    var out = { schema: 1, generatedAt: engineDiagNow() };
+    try {
+      var autoMode = false, selected = "";
+      try { autoMode = auto(); selected = $("model") ? $("model").value : ""; } catch (e) {}
+      var curLang = "";
+      try { curLang = theLang(); } catch (e) {}
+      var tl = null, chars = 0;
+      try { chars = window.__tinyasrGetPlainText ? window.__tinyasrGetPlainText().length : 0; } catch (e) {}
+      try { tl = window.__tinyasrTimelineData ? window.__tinyasrTimelineData() : null; } catch (e) {}
+      var lastT = null;
+      try {
+        var lt = window.__tinyasrLastTranscription;
+        if (lt) lastT = { state: lt.state, lang: lt.lang || "", chars: (lt.text || "").length, error: String(lt.error || "").slice(0, 4000) };
+      } catch (e) {}
+      var recActive = engineIsRecording();
+      var audioSamples = engineAudioSamples();
+      out.page = {
+        path: String(location.pathname || ""),
+        ready: (typeof ready !== "undefined" && !!ready),
+        engineBooted: !!ENGINE.booted,
+        engineDead: !!ENGINE.dead,
+        engineRecovering: !!ENGINE.recovering,
+        workerPresent: !!(typeof worker !== "undefined" && worker),
+        recoveryCount: ENGINE.recoveries,
+        fileMode: (typeof fileMode !== "undefined" && !!fileMode)
+      };
+      out.model = { selectedIndex: selected, autoDetect: !!autoMode, currentLang: curLang || "" };
+      out.recording = {
+        active: recActive,
+        seconds: (recActive && recStartedAt) ? Math.round((Date.now() - recStartedAt) / 1000) : 0,
+        audioSeconds: Math.round(audioSamples / 16000),
+        audioSamples: audioSamples,
+        audioChunks: (typeof recAudio !== "undefined") ? recAudio.length : 0
+      };
+      out.transcript = { chars: chars, timelineSegments: tl && tl.segmentCount || 0, paragraphs: tl && tl.paragraphs ? tl.paragraphs.length : 0 };
+      out.engine = { lastError: ENGINE.lastError, lastErrorAt: ENGINE.lastErrorAt, lastWorker: ENGINE.lastWorker, recentErrors: ENGINE.errors };
+      out.lastTranscription = lastT;
+      try {
+        if (performance && performance.memory) out.jsHeap = { used: performance.memory.usedJSHeapSize, total: performance.memory.totalJSHeapSize };
+      } catch (e) {}
+      out.ua = String(navigator.userAgent || "").slice(0, 300);
+    } catch (e) {
+      out.error = String((e && e.message) || e);
+    }
+    return JSON.stringify(out, null, 2);
+  };
+  window.__tinyasrGetDiagnosticEncoded = function () {
+    try { return encodeURIComponent(window.__tinyasrDiagnosticSnapshot()); } catch (e) { return encodeURIComponent("{}"); }
+  };
+
   // ---- v1.2: import an audio/video file shared from another app (native copies it to /shared/import) ----
   window.__tinyasrImportSharedFile = function (url, name, mime) {
     log('INFO', 'share', 'import requested: ' + name + ' (' + mime + ')');
@@ -946,6 +1227,7 @@ main > h1, main > .sub { display: none; }
     html = must_replace(html, "</body>", helper)
 
     open(os.path.join(dst_web, "index.html"), "w", encoding="utf-8", newline="\n").write(html)
+    open(os.path.join(dst_web, "index_en.html"), "w", encoding="utf-8", newline="\n").write(make_english_page(html))
 
     for name in ("tinyasr.wasm", "tinyasr-relaxed.wasm"):
         shutil.copyfile(os.path.join(src_web, name), os.path.join(dst_web, name))

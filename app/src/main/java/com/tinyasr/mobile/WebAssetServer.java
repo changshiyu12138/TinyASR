@@ -1,5 +1,7 @@
 package com.tinyasr.mobile;
 
+import static com.tinyasr.mobile.UiText.t;
+
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -77,7 +79,7 @@ final class WebAssetServer {
             + "base-uri 'none'; form-action 'none'";
 
     private static final Set<String> WEB_ASSETS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "index.html", "tinyasr.wasm", "tinyasr-relaxed.wasm")));
+            "index.html", "index_en.html", "tinyasr.wasm", "tinyasr-relaxed.wasm")));
 
     private final Context appContext;
     private final File modelsDir;
@@ -121,11 +123,11 @@ final class WebAssetServer {
         String statusText() {
             switch (status) {
                 case RUNNING: return total > 0 ? String.format(Locale.US, "%d%%", Math.min(100, got * 100 / total)) : "…";
-                case DONE: return "已完成";
-                case FAILED: return "失败";
-                case CANCELLED: return "已取消";
-                case PAUSED: return "已暂停";
-                default: return "未开始";
+                case DONE: return t("已完成");
+                case FAILED: return t("失败");
+                case CANCELLED: return t("已取消");
+                case PAUSED: return t("已暂停");
+                default: return t("未开始");
             }
         }
     }
@@ -261,6 +263,7 @@ final class WebAssetServer {
             }
             if (path.startsWith("/web/")) {
                 String rel = path.substring("/web/".length());
+                if ("index.html".equals(rel) && UiText.isEnglish()) rel = "index_en.html";
                 if (!WEB_ASSETS.contains(rel)) return textResponse(404, "Not Found", "not found");
                 return serveWebAsset(rel);
             }
@@ -303,7 +306,7 @@ final class WebAssetServer {
         synchronized (stateLock) {
             while (true) {
                 if (clearing) {
-                    return textResponse(503, "Service Unavailable", "模型缓存正在清理，请稍后重试");
+                    return textResponse(503, "Service Unavailable", t("模型缓存正在清理，请稍后重试"));
                 }
                 if (dest.isFile() && dest.length() > 0) {
                     if (verifyCached(dest, name, meta)) {
@@ -329,7 +332,7 @@ final class WebAssetServer {
                     stateLock.wait(300);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    return textResponse(503, "Service Unavailable", "等待下载时被中断，请重试");
+                    return textResponse(503, "Service Unavailable", t("等待下载时被中断，请重试"));
                 }
             }
         }
@@ -337,25 +340,28 @@ final class WebAssetServer {
         boolean streamingStarted = false;
         try {
             if (!hasUsableNetwork()) {
-                notifyNetworkProblem("当前无网络连接，无法下载模型；请联网后重试");
-                return textResponse(503, "Service Unavailable", "当前无网络连接，无法下载模型（" + name + "）；请联网后重试");
+                notifyNetworkProblem(t("当前无网络连接，无法下载模型；请联网后重试"));
+                return textResponse(503, "Service Unavailable", t("当前无网络连接，无法下载模型（") + name + t("）；请联网后重试"));
             }
             if (AppSettings.wifiOnly(appContext) && !isUnmeteredNetwork()) {
                 DiagLog.w("model", "wifi-only is enabled and the active network is metered; refusing " + name);
-                notifyNetworkProblem("已开启“仅 Wi‑Fi 下载”：当前是移动网络，已暂停下载模型");
-                return textResponse(503, "Service Unavailable", "已开启“仅 Wi‑Fi 下载”：当前不是 Wi‑Fi/未计量网络，请连接 Wi‑Fi 或到“下载与缓存”关闭该限制后重试");
+                notifyNetworkProblem(t("已开启“仅 Wi‑Fi 下载”：当前是移动网络，已暂停下载模型"));
+                return textResponse(503, "Service Unavailable", t("已开启“仅 Wi‑Fi 下载”：当前不是 Wi‑Fi/未计量网络，请连接 Wi‑Fi 或到“下载与缓存”关闭该限制后重试"));
             }
             // v1.6.0: check free space before opening a network download (resumable .part still needs the
             // remaining bytes, and verification/quota sidecars need a little headroom).
             try {
+                // The cache directory may not exist yet on a fresh install; StatFs needs a real path,
+                // otherwise the first-run precheck would be skipped.
+                if (!modelsDir.exists()) modelsDir.mkdirs();
                 long freeBytes = new StatFs(modelsDir.getAbsolutePath()).getAvailableBytes();
                 long needBytes = meta.size + SPACE_MARGIN_BYTES;
                 if (freeBytes < needBytes) {
                     String msg = String.format(Locale.US,
-                            "存储空间不足：下载 %s 需要约 %.1f MiB（含 16 MiB 安全余量），当前可用 %.1f MiB；请清理存储后重试",
+                            t("存储空间不足：下载 %s 需要约 %.1f MiB（含 16 MiB 安全余量），当前可用 %.1f MiB；请清理存储后重试"),
                             name, needBytes / 1048576.0, freeBytes / 1048576.0);
                     DiagLog.w("model", "insufficient storage for " + name + ": free=" + freeBytes + ", need=" + needBytes);
-                    notifyNetworkProblem("存储空间不足，无法下载模型；请清理存储后重试");
+                    notifyNetworkProblem(t("存储空间不足，无法下载模型；请清理存储后重试"));
                     return textResponse(507, "Insufficient Storage", msg);
                 }
             } catch (Throwable t) {
@@ -363,7 +369,7 @@ final class WebAssetServer {
             }
             if (!modelsDir.isDirectory() && !modelsDir.mkdirs()) {
                 DiagLog.e("model", "cannot create model cache dir " + modelsDir);
-                return textResponse(500, "Internal Server Error", "无法创建模型缓存目录");
+                return textResponse(500, "Internal Server Error", t("无法创建模型缓存目录"));
             }
             // v1.6.0: mirror this download in an ongoing notification and keep the process alive in background.
             DownloadService.ensureRunning(appContext);
@@ -505,13 +511,13 @@ final class WebAssetServer {
             }
 
             if (handle.cancelled) {
-                DiagLog.i("model", "下载已取消：" + name);
+                DiagLog.i("model", t("下载已取消：") + name);
                 return textResponse(503, "Service Unavailable", "download cancelled: " + name);
             }
             String detail = last == null ? "network error" : String.valueOf(last.getMessage());
             DiagLog.e("model", "all sources failed for " + name + ": " + detail);
-            notifyNetworkProblem("模型下载失败，请检查网络后重试");
-            return textResponse(502, "Bad Gateway", "模型下载失败（" + name + "）：" + detail);
+            notifyNetworkProblem(t("模型下载失败，请检查网络后重试"));
+            return textResponse(502, "Bad Gateway", t("模型下载失败（") + name + t("）：") + detail);
         } finally {
             if (!streamingStarted) finishHandle(handle);
         }

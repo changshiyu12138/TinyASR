@@ -2,7 +2,7 @@
 
 - 审计对象：`D:\codes\tinyasr-android`（安卓封装）
 - 关联上游：`D:\codes\tinyasr`（dkaraush/tinyasr，commit `39021c5`，GPL-3.0-or-later）
-- 首次审计：2026-12-29；**状态更新：2026-12-29（对应已发布 v1.6.0）**
+- 首次审计：2026-12-29；**状态更新：2026-12-29（对应已交付 v1.6.2）**
 - 范围：UI、操作性/易用性、功能、安全性、版权合规，以及支撑上述方面的工程质量与测试
 
 > 本文档同时是**实施台账**：每条问题都带状态（✅ 已完成 / 🟡 部分完成 / ⬜ 待办）与落地版本。
@@ -28,30 +28,35 @@
 | 1.4.3 | 10 | 846,254 | 发布工程：一条命令 CI、Web 补丁契约、APK 发布校验、可复现构建（两次构建哈希一致）、真机验证清单 | 已归档 |
 | 1.5.0 | 11 | 858,542 | 语音记录工作台：录音 schema 2 转写版本（最多 10 个）、重新转写已保存 WAV、版本切换/删除旧版、全部片段字幕 ZIP、合并 SRT、字幕 .srt/.vtt 文件分享 + 110 项自动化测试 | 已归档 |
 | 1.5.1 | 12 | 866,734 | 热词/上下文偏置：识别上下文设置（关键词/说明/相关文本/强度）、页面/Worker 在 start/replay/file 三路径调用 WASM set_context、39 项补丁契约 + E2E 三路径断言 | 已归档 |
-| **1.6.0** | **13** | **874,926** | **下载与首启体验：dataSync 前台服务通知栏进度与暂停/继续/取消下载、下载前剩余空间检查、首启失败页（重试/网络设置/离线说明）、三步引导、页面下载错误提示改进** | **当前交付** |
+| 1.6.0 | 13 | 874,926 | **下载与首启体验：dataSync 前台服务通知栏进度与暂停/继续/取消下载、下载前剩余空间检查、首启失败页（重试/网络设置/离线说明）、三步引导、页面下载错误提示改进** | 已归档 |
+| 1.6.1 | 14 | 924,148 | 界面语言自动检测与中英文切换、英文页面、UiTextTest 33 项、首次下载空间预检修复 | 已归档 |
+| **1.6.2** | **15** | **961,012** | **修复长中文录音 WASM 崩溃（上游 issue #72 overdue 上限，重编单线程 WASM）；引擎出错自动停录/释放麦克风/保留文字/重建 Worker+原生弹窗；诊断包 ZIP 下载（设备/WebView/页面状态/日志）+ DiagnosticPackTest 23 项** | **当前交付** |
 
-当前 APK：`dist/TinyASR-Android-1.6.0.apk`，SHA-256 `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`（874,926 字节，versionCode 13），7 项权限（新增 `FOREGROUND_SERVICE_DATA_SYNC`），v2+v3 签名，签名证书 SHA-256 `b2f72800…65c7`（与 1.1.x 起一致，可覆盖升级并保留模型缓存、设置、已保存录音、时间轴、转写版本与识别上下文）。上一版 1.5.1（866,734 字节 / `c9a93c7c…`）与更早版本归档在 `dist/old/`。
+当前 APK：`dist/TinyASR-Android-1.6.2.apk`，SHA-256 `bfef8bca1e60a5dcd89d08a4638b1e1f53a32cb14fe646cb3512f4c3e2eb7861`（961,012 字节，versionCode 15），7 项权限，v2+v3 签名，签名证书 SHA-256 `b2f72800…65c7`（与 1.1.x 起一致，可覆盖升级并保留模型缓存、设置、已保存录音、时间轴、转写版本、识别上下文与界面语言偏好）。上一版 1.6.1（924,148 字节 / `4557090c…`）与 1.6.0（874,926 字节 / `9644ca76…`）归档在 `dist/old/`。
 
 ### 0.2 代码规模现状
 
 | 模块 | 行数 | 说明 |
 |---|---:|---|
-| `MainActivity.java` | 3602 | WebView 宿主、权限、文件/分享导入、剪贴板与编辑、菜单/诊断/许可/更新、录音生命周期与后台策略、音频焦点；v1.4.0–1.4.2：录音库、时间轴字幕、内置播放器；v1.5.0：重新转写、版本管理、批量字幕、字幕文件分享；v1.5.1：识别上下文设置对话框、菜单入口、JS 桥 `getRecognitionContext`；v1.6.0：下载管理器暂停/继续、下载时保持 WebView、通知权限请求、首启失败页（重试/网络设置/离线说明）、三步引导 |
-| `WebAssetServer.java` | 1066 | 本地虚拟 https 源、模型单飞下载、SHA-256 清单校验、缓存与清理互斥、外部请求拦截；v1.6.0：`PAUSED` 状态与同连接暂停/继续、下载前剩余空间检查（+16 MiB）、中文错误文案、当前实例/活动下载查询与前台服务联动 |
-| `DownloadService.java` | 268 | v1.6.0 新增：`dataSync` 前台服务，通知栏进度（单文件 MiB/百分比或多文件聚合）与暂停/继续/取消下载动作；500 ms 轮询并自动结束 |
-| `DiagLog.java` | 335 | 异步有界队列日志、JS 限频、滚动、脱敏展示、导出 |
+| `MainActivity.java` | 3728 | | WebView 宿主、权限、文件/分享导入、剪贴板与编辑、菜单/诊断/许可/更新、录音生命周期与后台策略、音频焦点；v1.4.0–1.4.2：录音库、时间轴字幕、内置播放器；v1.5.0：重新转写、版本管理、批量字幕、字幕文件分享；v1.5.1：识别上下文；v1.6.0：下载暂停/继续、通知权限、首启失败页、三步引导；v1.6.1：界面语言菜单/确认/阻止切换、`recreate()` 重载；v1.6.2：引擎错误弹窗/一键诊断包、诊断包下载、`onEngineError` 桥 |
+| `WebAssetServer.java` | 1072 | | 本地虚拟 https 源、模型单飞下载、SHA-256 清单校验、缓存与清理互斥、外部请求拦截；v1.6.0：暂停/继续、空间预检 +16 MiB、当前实例与下载状态；v1.6.1：`index_en.html` 资产与按界面语言选择中/英文页面，空间预检前确保缓存目录存在，错误文本经 `UiText.t()` |
+| `DownloadService.java` | 275 | | v1.6.0 新增：`dataSync` 前台服务，通知栏进度与暂停/继续/取消下载动作；500 ms 轮询并自动结束；v1.6.1：通知/渠道/动作文案经 `UiText.t()` 随界面语言切换 |
+| `DiagLog.java` | 443 | | 异步有界队列日志、JS 限频、滚动、脱敏展示、纯日志导出；v1.6.1：文案双语；v1.6.2：设备/应用/页面状态诊断报告与 ZIP 导出 |
 | `NativeMic.java` | 279 | 原生 AudioRecord 回退、音源/采样率协商、重采样、非阻塞读取与安全释放 |
-| `BackgroundRecordingService.java` | 132 | v1.2.1 新增：`microphone` 类型前台服务 + 常驻通知（含停止动作） |
-| `AppSettings.java` | 154 | 设置单一来源（后台策略 / 仅 Wi‑Fi / 缓存上限 / 首启标记；v1.4.0：自动保存录音 / 保留条数；v1.5.1：识别上下文字段/强度/上限与 JSON 输出） |
+| `BackgroundRecordingService.java` | 139 | | v1.2.1：`microphone` 类型前台服务 + 常驻通知（含停止动作）；v1.6.1：通知/动作文案经 `UiText.t()` 并随界面语言切换 |
+| `AppSettings.java` | 165 | | 设置单一来源（后台策略 / 仅 Wi‑Fi / 缓存上限 / 首启标记；v1.4.0：自动保存/保留条数；v1.5.1：识别上下文；v1.6.1：`ui_language` 偏好 `auto`/`zh`/`en`） |
 | `PcmResampler.java` | 59 | v1.3.0：从 `NativeMic` 抽出的流式重采样（可单测） |
+| `UiText.java` | 552 | v1.6.1 新增、v1.6.2 扩充：纯 Java 原生映射（497 条：489 条中文文案 + 8 条标点辅助）与界面语言解析/翻译，供全部原生模块调用 |
+| `DiagnosticPack.java` | 38 | v1.6.2 新增：纯 Java 确定性诊断 ZIP 构建（report.txt / page-diagnostic.json / tinyasr.log），可被 JVM 测试 |
+| `UiLocale.java` | 77 | v1.6.1 新增：读取 `ui_language` 与系统语言，包装 `Context`（资源 locale）并设置 `UiText` 语言 |
 | `ResumePlanner.java` | 86 | v1.3.0：断点续传/重试决策状态机（23 项单测） |
 | `QuotaPlanner.java` | 69 | v1.3.0：缓存配额 LRU 淘汰策略（8 项单测） |
 | `RecordingNaming.java` | 98 | v1.4.0：录音文件名/时长/大小规则与净化（纯 JVM，30 项单测） |
-| `RecordingStore.java` | 684 | v1.4.0/1.4.1：录音库（WAV+JSON、列表、重命名、删除、裁剪、导出、分享意图、时间轴 segments）；v1.5.0：schema 2 转写版本（`revisions`/`current`，最多 10 个）、`addRevision`/`setCurrentRevision`/`deleteOldRevisions`、旧格式迁移、重命名只更新 `name` 不丢版本 |
+| `RecordingStore.java` | 686 | | v1.4.0/1.4.1：录音库（WAV+JSON、列表、重命名、删除、裁剪、导出、分享意图、时间轴 segments）；v1.5.0：schema 2 转写版本、迁移；v1.6.1：导出提示经 `UiText.t()` |
 | `RecordingProvider.java` | 157 | v1.4.0：只读 ContentProvider（`files/recordings` 白名单、拒绝路径穿越）；v1.5.0：新增 `/subtitles/<file>` → `cacheDir/subtitles/`，MIME 支持 `.srt`/`.vtt` |
 | `SubtitleFormatter.java` | 162 | v1.4.1：`mm:ss`/`h:mm:ss`、SRT/VTT 生成与转义、带时间轴文本；v1.5.0：`mergeWithOffsets(paragraphs, gapMs)` 多片段偏移合并（纯 JVM，40 项单测） |
 | `AllowedModels.java` | 51 | 41 个官方模型文件名白名单（由官方树生成） |
-| **Java 合计** | **7202** | 15 个 Java 类；工具另有 `prepare_web_assets.py`（958 行）、`e2e_web_test.py`（342 行）、`ci.ps1`（145 行）、`test_web_patch.py`（202 行）、`check_apk.py`（222 行）、`package_apk.py`（35 行）、`run-java-tests.ps1`、`build-apk.ps1`（127 行）等 |
+| **Java 合计** | **8136** | 18 个 Java 类；工具：`prepare_web_assets.py` 约 1,240 行、`e2e_web_test.py` 约 374 行、`ci.ps1` 145 行、`test_web_patch.py` 约 350 行、`check_apk.py` 约 231 行、`package_apk.py` 35 行、`run-java-tests.ps1` 约 84 行、`gen_ui_text.py` 94 行、`build-apk.ps1` 127 行 |
 
 ### 0.3 问题修复进度
 
@@ -65,7 +70,7 @@
 | 工程质量（E） | 6 | 0 | 5 | 1 |
 | **合计** | **52** | **28** | **21** | **3** |
 
-（统计口径：§1 问题清单逐条状态；不含 §8 新增发现 N-01～N-07。v1.5.0 完成录音 schema 2 转写版本/重新转写/批量字幕/字幕文件分享；v1.5.1 完成识别上下文/热词偏置；**v1.6.0 完成 O-01 首启失败页/离线指引与 O-02 下载通知/暂停继续（O 领域 7 完成/2 部分/1 待办），合计由 26/23/3 变为 28/21/3**。F-10 仍因缺少**页面级多轮转写历史（默认关）**而为 🟡；O-03 自动检测优先仍待办。）
+（统计口径：§1 问题清单逐条状态；不含 §8 新增发现 N-01～N-07。v1.5.0 完成录音 schema 2 转写版本/重新转写/批量字幕/字幕文件分享；v1.5.1 完成识别上下文/热词偏置；**v1.6.0 完成 O-01 首启失败页/离线指引与 O-02 下载通知/暂停继续（O 领域 7 完成/2 部分/1 待办），合计由 26/23/3 变为 28/21/3**。F-10 仍因缺少**页面级多轮转写历史（默认关）**而为 🟡；O-03 自动检测优先仍待办。**v1.6.1 新增界面语言自动检测与双语 UI（非原审计条目，不改变 28/21/3 计数）；修复首次下载空间预检因缓存目录未创建被跳过的问题。**）
 
 ### 0.4 下一步优先级（剩余工作）
 
@@ -164,10 +169,10 @@
 
 | ID | 级别 | 问题 | 状态 | 落地/剩余 |
 |---|---|---|---|---|
-| E-01 | P1 | 无自动化测试/CI | 🟡 1.3.0 / 1.4.0 / 1.4.1 / 1.4.2 / 1.4.3 / 1.5.0 / 1.5.1 / 1.6.0 | 已有 `tools/run-java-tests.ps1`：**110 项** JVM 断言（SubtitleTest 40）+ `check_manifest.py` + Playwright E2E（时间轴/自动滚动/`last-transcription`/`error`/上下文 file+session+清空）+ 补丁契约；v1.6.0 的暂停/空间检查/通知服务/失败页通过模拟器手工验证并记入 `TEST-REPORT.md`（未新增 JVM/E2E 断言）；`tools/ci.ps1` 一条命令串联补丁契约→单测→E2E→构建/可复现→APK 校验；**剩余**：托管 CI 流水线（GitHub Actions 等）、模拟器 smoke 脚本化、v1.6.0 设备流程自动化 |
-| E-02 | P1 | Web 补丁依赖英文文案逐条替换（现约 48 条） | 🟡 1.4.3 / 1.5.0 / 1.5.1 / 1.6.0 | 已新增 `tools/test_web_patch.py`：确定性重生成并与仓库页面比对、**40 个必需标记 + 9 个禁止标记**、脚本 `node --check`；`prepare_web_assets.py` 支持 `--src/--out`；v1.5.0 增加转写结果状态钩子，v1.5.1 增加 Worker 上下文补丁（4 处 `must_replace`）与页面 helper，v1.6.0 重写 `fetchModelFile`（`.gz` 非 404 直接抛可读错误体、仅 404 回退明文并读错误体；新增 `await plain.text()` 标记），页面 93,148 字节 / `7186829cdc721cc9175259997a75a9c8e75a7222e278c27a8872bf67416607fe`。**剩余**：把逐条替换收敛为注入钩子/结构化补丁，或上游 i18n 化 |
+| E-01 | P1 | 无自动化测试/CI | 🟡 1.3.0–1.6.2 | 已有 `tools/run-java-tests.ps1`：**166 项** JVM 断言（含 `DiagnosticPackTest` 23、`UiTextTest` 33）+ `check_manifest.py` + Playwright E2E（时间轴/自动滚动/`last-transcription`/`error`/上下文三路/清空；v1.6.2 诊断快照与引擎错误恢复后重转写）+ `test_web_patch.py`（中文 50 必需 + 10 禁止、英文 18 标记、i18n 497 条）+ `ci.ps1 -CheckRepro`；**剩余**：托管 CI、模拟器 smoke、英文页独立 E2E |
+| E-02 | P1 | Web 补丁依赖英文文案逐条替换（现约 48 条） | 🟡 1.4.3–1.6.2 | `tools/test_web_patch.py`：确定性重生成并与仓库比对、中文页 **50 个必需 + 10 个禁止标记**、英文页 **18 个必需 + 无 CJK**、中英文各 6 个脚本块 `node --check`；`prepare_web_assets.py` 支持 `--src/--out` 并生成 `index_en.html`（`tools/web_i18n_en.json` 96 条替换）；另校验 497 条原生映射（489 条中文文案 + 8 条标点辅助）覆盖全部中文 Java 字面量/包裹/译文/占位符。**剩余**：把逐条替换收敛为注入钩子/结构化补丁，或上游 i18n 化 |
 | E-03 | P1 | 构建仅 Windows + 手工 SDK，无 Lint | 🟡 1.4.3 | 脚本化构建与文档完整；v1.4.3 新增 `tools/ci.ps1`、`tools/check_apk.py` 与可复现打包；**剩余**：跨平台/Linux runner、Gradle/Lint 或 CI Lint 步骤 |
-| E-04 | P1 | 崩溃恢复与错误边界 | 🟡 | 已处理 `onRenderProcessGone` 重建、全局异常落盘、下载/导入异常可读提示；**剩余**：状态对账、核心路径监控 |
+| E-04 | P1 | 崩溃恢复与错误边界 | ✅ 1.6.2 | `onRenderProcessGone` 重建、全局异常落盘、下载/导入异常可读提示、v1.6.2 引擎错误自动停录/释放麦克风/保留文字/重建 Worker+原生弹窗+诊断包；**剩余**：状态对账（后台/跨进程崩溃）、遥测指标 |
 | E-05 | P2 | 日志非结构化、无耗时指标 | ⬜ | 待办：JSON lines + 阶段计时（下载速度、模型加载、首字延迟） |
 | E-06 | P2 | E2E 脚本仅 Windows 且依赖本地模型目录 | 🟡 | 已改为运行时合成音频 + 参数化路径；**剩余**：跨平台（Playwright 自带 Chromium）、模型 fixture |
 
@@ -309,8 +314,10 @@
 | 转写时间轴 / 字幕 | 句级起止时间显示、点击回放与高亮并自动滚动、“识别中”行、复制带时间轴文本、SRT/VTT 导出与文本分享、录音库字幕、底部“时间轴”入口；v1.5.0：全部片段字幕 ZIP、合并 SRT、`.srt/.vtt` 文件分享 | ✅ 主机 E2E + 设备（v1.5.0 真实 TTS 文件转写：ZIP 935 B/1 片段/3 句、合并 SRT 197 B/3 条、SRT 文件分享 197 B 并拉起系统选择器；多片段偏移由 JVM 9 项断言覆盖）；真实麦克风录音整链路待真机 |
 | 识别上下文 / 热词偏置 | 关键词/人名/术语、补充说明、相关文本与偏置强度 0.5–3.0（默认 1.5）；仅本机 SharedPreferences 保存并只传给本机 WASM；start/replay/file 三路径调用 set_context；菜单“已设置”标识、清空、非法强度拒绝；日志仅记字符数/强度 | 🟡 功能与调用已验（E2E：真实 WASM 的 file/start/replay 调用与清空默认；模拟器：对话框、非法强度拒绝、保存/清空、重启与覆盖安装持久化、真实 TTS 文件转写 `kind=file` 日志）；**准确率增益未量化**，真实麦克风 start/replay 与人工专名样本待真机 |
 | 下载通知与首启（v1.6.0） | dataSync 前台服务通知（进度、暂停/继续/取消下载、自动结束）；应用内下载暂停/继续；下载前剩余空间预检（文件大小 + 16 MiB，不足 HTTP 507）；首启失败页（重试/网络设置/离线说明）；三步引导；页面可读下载错误 | ✅ 模拟器已验证：通知显示与通知/服务自动清理、通知暂停/继续动作（以 `am startservice` 触发通知所用的同一 service action）、应用内真实下载暂停/继续并完成校验、断网清数据后的首启失败页/离线说明/三步引导、恢复网络后“重试”成功下载基础组件；**未验证**：实际点按通知栏按钮、通知“取消下载”、`POST_NOTIFICATIONS` 拒绝/重新授权、后台/锁屏下载、真实磁盘不足、网络设置按钮、引导“跳过/查看功能清单”、真机 47 项（D-D1～D-D8） |
-| 工程 | 单测/CI/可复现构建 | ✅ **110 项** JVM 断言 + 清单检查 + Chrome E2E（last-transcription/error/上下文 file+session+清空）+ 补丁契约（40 必需 + 9 禁止）+ APK 校验（7 权限、`DownloadService`）+ `ci.ps1`；同机同工具链两次构建最终 APK 字节一致（`-CheckRepro`，874,926 B / `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`）；托管 CI 与跨机复现待做 |
-| 真实设备 | 真实麦克风、真实语音自动保存（含 segments）、重新转写真实录音、MediaPlayer 出声/路由、第三方分享接收、Android 8–9、鸿蒙/卓易通、识别上下文真实录音/准确率；v1.6.0：通知权限允许/拒绝/重新授权、实际点按通知栏按钮、后台/锁屏下载、暂停期间断网、真实存储不足、失败页网络设置按钮、引导跳过/功能清单分支 | ❌ 未执行：当前无实体设备；**47 项**清单见 `DEVICE-VALIDATION.md` |
+| 界面语言（v1.6.1） | 系统语言自动检测（zh*→简体中文，其他→English）；菜单手动切换（跟随系统/简体中文/English）并确认重载；原生 474 条文案与英文 Web 页面同步；中文页面字节未变 | ✅ 模拟器已验证：en-US 自动 English（首次引导、主界面、失败页/重试）、zh-CN 自动中文、菜单切换 English↔简体中文与“跟随系统”、英文界面真实 TTS 文件转写 239 字/4 句、主要英文对话框无未翻译中文；**未验证**实体机系统语言/区域切换、各 ROM 行为、英文完整文档（仍为中文）、英文页完整自动 E2E、录音/重新转写/下载中阻止切换的全部路径；真机 52 项（含 D-I1～D-I5） |
+| 长录音修复与诊断（v1.6.2） | 上游 issue #72 overdue 上限重编 WASM；Worker error/onerror 自动停录、释放麦克风、结束“识别中”、保留文字与回放、重建 Worker；出错弹窗与“下载诊断”生成 ZIP（report.txt/page-diagnostic.json/tinyasr.log） | ✅ 模拟器/主机验证：重建 WASM 真实转写（英文 97 字、中文 38 字）、模拟引擎错误恢复并再次转写成功、中英文菜单/对话框/确认框、MediaStore ZIP 内容与日志、错误弹窗一键下载；**待真机**：真实长中文录音稳定性、真实 AudioRecord 释放与自动保存、Android 8–9 回退（D-E1～D-E5） |
+| 工程 | 单测/CI/可复现构建 | ✅ **166 项** JVM 断言（含 `DiagnosticPackTest` 23、`UiTextTest` 33）+ 清单检查 + Chrome E2E（v1.6.2 增加诊断快照与错误恢复后重转写）+ 补丁/i18n 契约（中文 50 必需 + 10 禁止、英文 18 标记、497 条原生映射（489 中文文案 + 8 标点辅助））+ APK 校验（7 权限、18 类、中英文页面）+ `ci.ps1`；同机同工具链两次构建最终 APK 字节一致 |
+| 真实设备 | 真实麦克风、真实语音自动保存（含 segments）、重新转写真实录音、MediaPlayer 出声/路由、第三方分享接收、Android 8–9、鸿蒙/卓易通、识别上下文真实录音/准确率；v1.6.0：通知权限/后台下载/真实存储不足等；v1.6.1：系统语言/区域切换、手动切换阻止路径、英文界面完整流程与长文本/小屏布局；v1.6.2：长中文录音稳定性、真实引擎出错后麦克风释放/自动保存、Android 8–9 诊断包回退、真机英文弹窗 | ❌ 未执行：当前无实体设备；**57 项**清单见 `DEVICE-VALIDATION.md` |
 
 ---
 
@@ -318,26 +325,26 @@
 
 1. **系统级下载体验**（通知栏进度/暂停/空间前置检查）——**v1.6.0 已完成**（`DownloadService` 通知进度与暂停/继续/取消全部、应用内暂停/继续、下载前空间预检 +16 MiB；模拟器验证，真机权限拒绝/后台/锁屏等仍待测）。
 2. **首启失败页 + 离线提示 + 自动检测优化**——v1.6.0 已完成原生失败页（重试/网络设置/离线说明）与三步引导；剩余 O-03 自动检测优先（需页面状态机）与分屏向导。
-3. **CI 后续**（本地 `tools/ci.ps1` 已完成 110 项 JVM 单测 + E2E + 补丁契约 + APK 校验；v1.6.0 的暂停/通知/失败页仍为模拟器手工验证；剩余托管流水线、模拟器 smoke 脚本化与 v1.6.0 流程断言）。
+3. **CI 后续**（本地 `tools/ci.ps1` 已完成 166 项 JVM 单测 + E2E + 补丁/i18n 契约 + APK 校验；v1.6.1 新增界面语言自动化检查；剩余托管流水线、模拟器 smoke 脚本化与英文页完整 E2E）。
 4. **`prepare_web_assets.py` 契约测试**——保护升级上游时的补丁完整性（v1.4.0 又新增 6 个注入钩子）。
 5. **无障碍与字体缩放走查**。
 6. **页面级多轮转写历史（默认关）**（热词/上下文偏置已在 v1.5.1 完成：菜单设置、三路径 WASM set_context、39 项契约与 E2E 断言；v1.5.0 完成转写版本/重新转写/批量字幕/字幕文件分享；更早版本完成 WAV 保存、录音库、时间轴与内置播放；v1.6.0 完成下载通知/暂停/空间预检与首启失败页/三步引导，契约增至 40 项）。
 7. **源码包自动产出 + SPDX 头**（构建可复现已在 v1.4.3 完成：固定 `classes.dex` 时间戳 + `-CheckRepro`；跨机器/工具链待验证）。
-8. 真机矩阵（鸿蒙/卓易通重点）验证后台录音与麦克风，并完成 v1.6.0 新增的 8 项下载通知/首启体验真机验证（共 47 项清单）。
+8. 真机矩阵（鸿蒙/卓易通重点）验证后台录音与麦克风，并完成 v1.6.0/v1.6.1/v1.6.2 新增项（长录音、引擎恢复、诊断包）真机验证（共 57 项清单）。
 
 ---
 
-## 6. 关键代码位置索引（v1.6.0）
+## 6. 关键代码位置索引（v1.6.2）
 
 | 主题 | 位置 |
 |---|---|
-| 版本读取 | `MainActivity.java` `getAppVersionName()`（读 `PackageManager`）；`build-apk.ps1` 默认 1.6.0 / 13 |
+| 版本读取 | `MainActivity.java` `getAppVersionName()`（读 `PackageManager`）；`build-apk.ps1` 默认 1.6.2 / 15 |
 | 后台录音策略 | `MainActivity.java` `handleLeavingForeground()`、`stopActiveRecording()`、`showRecordingSettingsDialog()`；`BackgroundRecordingService.java`；v1.6.0 下载进行中（`assetServer.hasActiveDownloads()`）跳过暂停 WebView / 页面前台化由 `DownloadService` 保持 |
 | 音频焦点/耳机 | `MainActivity.java` `requestAudioFocus()`、`abandonAudioFocus()`、`noisyReceiver` |
 | 菜单/功能与更新 | `MainActivity.java` `showMenuDialog()`、`showFeatureAndUpdateDialog()`、`showFeatureListDialog()`、`showBackgroundBehaviorDocDialog()`、`showChangelogDialog()`、`showLicenseChooser()`、`showTextAssetDialog()` |
 | 分享导入 | `MainActivity.java` `handleShareIntent()`、`importSharedUri()`、`copyUriToCache()`、`maybeImportShared()`；`WebAssetServer.java` `/shared/import` 分支 |
 | 模型下载与校验 | `WebAssetServer.java` `MODEL_SOURCES`、`loadManifest()`、`serveModel()`、`verifyCached()`、`startStreamingResponse()`、`clearCache()`；v1.6.0：`serveModel()` 的 `StatFs` 空间预检（`SPACE_MARGIN_BYTES = 16 MiB`，不足 HTTP 507）、`DownloadService.ensureRunning()`、中文错误文案 |
-| 日志 | `DiagLog.java`（队列/限频/导出/sanitize） |
+| 日志与诊断包 | `DiagLog.java`（队列/限频/导出/sanitize；v1.6.2 `buildDiagnosticReport`/`exportDiagnostics`）、`DiagnosticPack.java`（确定性 ZIP）、`MainActivity.exportDiagnosticsAsync`/`runDiagnosticExport`/`showEngineErrorDialog`/`diagnosticAppState`；`NativeBridge.onEngineError` |
 | 原生录音 | `NativeMic.java` `start()`、`captureLoop()`、`stopLocked()`、`resample()` |
 | 录音库与自动保存 | `MainActivity.java` `showRecordingsDialog()`、`showRecordingActions()`、`showRecordingRevisions()`、`confirmDeleteOldRevisions()`、`startRetranscription()`、`beginRetranscription()`、`pollRetranscription()`、`handleRetranscriptionDone()`、`saveCurrentRecording()`、`pollWavReady()`、`pullWavChunks()`、`showRecordingFileSettings()`、`showKeepCountChooser()`、`onRecordingFinishedInPage()`；`RecordingStore.java`（`addRevision()`、`setCurrentRevision()`、`deleteOldRevisions()`、`writeMeta()`、`rename()`、`list()`）；`RecordingNaming.java`；`RecordingProvider.java` |
 | 录音 WAV 页面钩子 | `tools/prepare_web_assets.py` → `__tinyasrRecordingMeta` / `__tinyasrStartWavPrep` / `__tinyasrWavStatus` / `__tinyasrWavChunk` / `__tinyasrClearWav`；`stopMic()` 的 `onRecordingStopped` |
@@ -348,6 +355,10 @@
 | 识别上下文（v1.5.1） | `AppSettings.java`（`contextTitle/Description/Caption/Score`、`setRecognitionContext()`、`clearRecognitionContext()`、`recognitionContextJson()`；上限 2,000/10,000/10,000，强度 0.5–3.0）；`MainActivity.java` `showRecognitionContextDialog()`、`addContextField()`、`showMenuDialog()`（入口与“已设置”后缀）、`NativeBridge.getRecognitionContext()`；`tools/prepare_web_assets.py` 的 `window.__tinyasrGetContext/SetContext`、Worker `contextPtr/applyContext` 与 start/replay/file 的 `context` 消息；`tools/e2e_web_test.py`（file/start/replay/清空断言） |
 | Web 补丁 | `tools/prepare_web_assets.py`（CSP、中文化、中文模型名、录音状态条、字数、麦克风回退、分享导入钩子、v1.4.0 录音 WAV 导出与停止通知、v1.4.1 时间轴渲染与字幕 helper、v1.4.2 播放自动滚动当前句、v1.5.0 `__tinyasrLastTranscription` 状态钩子、v1.5.1 Worker 上下文注入 `applyContext` / `tinyasr_session_set_context` / `tinyasr_file_set_context` 与 `__tinyasrGetContext/SetContext`；v1.6.0 `fetchModelFile` 读取非 2xx 响应体且仅 404 回退明文、`getModel` 错误提示分类） |
 | 页面下载错误（v1.6.0） | `tools/prepare_web_assets.py`（`fetchModelFile` 优先 `.gz` 并读取错误体、非 404 直接抛出；`getModel` 对存储/空间/Wi‑Fi/取消/无网络错误不追加“请检查网络后重试”）；`WebAssetServer.serveModel()` 中文错误正文；`tools/test_web_patch.py` 新增 `await plain.text()` 必需标记（40 必需 + 9 禁止） |
+| 界面语言（v1.6.1） | `UiLocale.java`（`pref()`/`systemLanguage()`/`effective()`/`wrap()`）；`UiText.java`（`resolve()`/`setLanguage()`/`translate()`/`t()`，由 `tools/ui_i18n_en.json` 经 `tools/gen_ui_text.py` 生成）；`AppSettings.uiLanguage()/setUiLanguage()`；`MainActivity.attachBaseContext()`、`showLanguageDialog()`、`applyUiLanguage()`、`recreate()`；`DownloadService`/`BackgroundRecordingService.attachBaseContext()`；`res/values-en/strings.xml` |
+| 英文 Web 页面（v1.6.1） | `tools/web_i18n_en.json`（96 条替换）；`tools/prepare_web_assets.py` `make_english_page()` 生成 `assets/web/index_en.html`；`WebAssetServer.WEB_ASSETS` 与 `/web/index.html` 按 `UiText.isEnglish()` 映射；`tools/test_web_patch.py` 英文标记/无 CJK/确定性检查；`tools/check_apk.py` 英文页校验 |
+| 界面语言测试（v1.6.1） | `tools/java-tests/UiTextTest.java`（33 项断言）、`tools/java-tests/com/tinyasr/mobile/UiTextBridge.java`；`tools/test_web_patch.py` `check_i18n()`（497 条映射覆盖 489 条中文文案/未包裹/译文/占位符） |
+| 长录音修复与引擎恢复（v1.6.2） | `tools/patches/tinyasr-session-overdue.patch`（`tinyasr/src/session.rs` 的 `overdue` 条件）；重编 `app/src/main/assets/web/tinyasr*.wasm`；`tools/prepare_web_assets.py` 中 `__tinyasrEngineError`/`__tinyasrRecoverEngine`/`__tinyasrOnWorker`/`engineWorker` 包装/诊断快照；`MainActivity.NativeBridge.onEngineError` |
 | 清单生成 | `tools/build_model_manifest.py` → `app/src/main/assets/model-manifest.json` |
 | 构建 | `build-apk.ps1`（同步文档 → aapt2 → javac → d8 → zipalign → apksigner；密钥走环境变量） |
 | 测试 | `tools/e2e_web_test.py`；`TEST-REPORT.md`（逐版本验证记录） |
@@ -357,14 +368,14 @@
 | 设置 | `AppSettings.java`（后台策略/仅 Wi‑Fi/缓存上限/首启标记/自动保存录音/保留条数） |
 | 首启引导 | `MainActivity.java` `maybeShowOnboarding()` → `showOnboardingStep(step)`（v1.6.0 三步：准备模型与下载/存储 → 麦克风与权限 → 开始使用与隐私；下一步/跳过/完成/查看功能清单，均写入 `onboardingDone`） |
 | 首启失败页（v1.6.0） | `MainActivity.java` `NativeBridge.log`（检测 `page-status` 的“启动失败”与 `page-download/page-status` 的“模型下载失败”）、`maybeShowPreparationFailure()`（15 秒去重、错误摘要 + 建议）、`retryPageLoad()`、`openNetworkSettings()`、`showOfflineGuideDialog()`；`prepFailureDialog` 字段 |
-| 自动化测试 | `tools/run-java-tests.ps1`（110 项断言）、`tools/java-tests/*`、`tools/check_manifest.py`、`tools/check_apk.py`、`tools/test_web_patch.py`（40 必需 + 9 禁止）、`tools/e2e_web_test.py`（时间轴/自动滚动/`last-transcription`/`error`/上下文 file+session+清空）；v1.6.0 暂停/通知/空间预检/失败页为模拟器手工验证（`TEST-REPORT.md` §v1.6.0），未新增 JVM/E2E 自动化断言 |
-| 发布门禁 / 可复现（v1.4.3–v1.6.0） | `tools/ci.ps1`（`-CheckRepro`）、`tools/test_web_patch.py`（40 必需 + 9 禁止标记）、`tools/check_apk.py`（7 权限、`DownloadService`）、`tools/package_apk.py`（固定 `classes.dex` 时间戳）、`tools/prepare_web_assets.py --src/--out`、`build-apk.ps1`（版本默认 1.6.0 / 13）；真机清单 `DEVICE-VALIDATION.md`（47 项，新增 D-D1～D-D8） |
+| 自动化测试 | `tools/run-java-tests.ps1`（166 项断言，含 `DiagnosticPackTest` 23、`UiTextTest` 33）、`tools/java-tests/*`、`tools/check_manifest.py`、`tools/check_apk.py`、`tools/test_web_patch.py`（中文 50+10、英文 18+无 CJK、i18n 497 条映射/489 条中文覆盖/包裹/占位符）、`tools/e2e_web_test.py`（时间轴/自动滚动/`last-transcription`/error/上下文三路径/诊断快照/错误恢复后重转写） |
+| 发布门禁 / 可复现（v1.4.3–v1.6.2） | `tools/ci.ps1`（`-CheckRepro`）、`tools/test_web_patch.py`（中文 50 必需 + 10 禁止；英文 18 必需 + 无 CJK；i18n 497）、`tools/check_apk.py`（7 权限、18 类含 `DiagnosticPack`）、`tools/package_apk.py`（固定 `classes.dex` 时间戳）、`tools/prepare_web_assets.py --src/--out`（生成中英文页面与复制重编 WASM） |
 
 ---
 
 ## 7. 结论
 
-v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1 补齐**后台录音可选行为**与**应用内功能/版本信息查询**，v1.3.0 完成**下载可控性**、**首启引导**与 **40 项离线断言**，v1.4.0 补齐**录音文件管理**并把断言扩到 **70 项**，v1.4.1 把转写结果升级为**句级时间轴**并补齐字幕导出（**101 项**），v1.4.2 完成**内置播放器**、字幕文本分享与当前句自动滚动，v1.4.3 补齐**发布工程**（`ci.ps1`、Web 补丁契约、APK 校验、可复现构建、真机验证清单）。**v1.5.0 完成语音记录工作台**：录音 schema 2 转写版本（每条最多 10 个）、重新转写已保存 WAV、版本切换/删除旧版、全部片段字幕 ZIP、合并 SRT、字幕 `.srt/.vtt` 文件分享。**v1.5.1 完成识别上下文（热词/术语偏置）**：关键词/说明/相关文本与强度 0.5–3.0，仅本机保存与使用；页面与 Worker 在 start/replay/file 三路径调用 `tinyasr_session_set_context` / `tinyasr_file_set_context`；补丁契约 39 项，E2E 用真实 WASM 验证三路径与清空，最终 APK 866,734 字节 / `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`。**v1.6.0 完成下载与首启体验**：`DownloadService`（`dataSync` 前台服务）通知栏进度与暂停/继续/取消下载动作，应用内暂停/继续，下载前 `StatFs` 空间预检（文件大小 + 16 MiB，不足 HTTP 507），首启原生失败页（重试/网络设置/离线说明），三步引导（准备模型与下载 → 麦克风与权限 → 开始使用与隐私），以及页面读取服务端错误体与提示分类；补丁契约增至 40 项，E2E 与 110 项 JVM 断言通过，最终 APK **874,926 字节 / `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`**。当前 52 条审计项中 **28 条已完成、21 条部分完成、3 条待办**；O-01、O-02、O-08 与 N-06 已关闭。F-10 仅剩**页面级多轮转写历史（默认关）**与偏置准确率的人工样本验证，N-01 与 N-07 已解决。剩余工作集中在**页面级多轮历史、O-03 自动检测优先、无障碍与诊断（v1.6.1）、托管 CI/跨机复现**，以及**实体真机验证（47 项待执行，含 v1.6.0 的 8 项 D-D1～D-D8）**；热词偏置的实际准确率增益仍需按 `DEVICE-VALIDATION.md` D-C3 用专名样本人工对比。
+v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1 补齐**后台录音可选行为**与**应用内功能/版本信息查询**，v1.3.0 完成**下载可控性**、**首启引导**与 **40 项离线断言**，v1.4.0 补齐**录音文件管理**并把断言扩到 **70 项**，v1.4.1 把转写结果升级为**句级时间轴**并补齐字幕导出（**101 项**），v1.4.2 完成**内置播放器**、字幕文本分享与当前句自动滚动，v1.4.3 补齐**发布工程**（`ci.ps1`、Web 补丁契约、APK 校验、可复现构建、真机验证清单）。**v1.5.0 完成语音记录工作台**：录音 schema 2 转写版本（每条最多 10 个）、重新转写已保存 WAV、版本切换/删除旧版、全部片段字幕 ZIP、合并 SRT、字幕 `.srt/.vtt` 文件分享。**v1.5.1 完成识别上下文（热词/术语偏置）**：关键词/说明/相关文本与强度 0.5–3.0，仅本机保存与使用；页面与 Worker 在 start/replay/file 三路径调用 `tinyasr_session_set_context` / `tinyasr_file_set_context`；补丁契约 39 项，E2E 用真实 WASM 验证三路径与清空，最终 APK 866,734 字节 / `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`。**v1.6.0 完成下载与首启体验**：`DownloadService`（`dataSync` 前台服务）通知栏进度与暂停/继续/取消下载动作，应用内暂停/继续，下载前 `StatFs` 空间预检（文件大小 + 16 MiB，不足 HTTP 507），首启原生失败页（重试/网络设置/离线说明），三步引导（准备模型与下载 → 麦克风与权限 → 开始使用与隐私），以及页面读取服务端错误体与提示分类；补丁契约增至 40 项，E2E 与 110 项 JVM 断言通过，最终 APK **874,926 字节 / `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`**。当前 52 条审计项中 **28 条已完成、21 条部分完成、3 条待办**；O-01、O-02、O-08 与 N-06 已关闭。F-10 仅剩**页面级多轮转写历史（默认关）**与偏置准确率的人工样本验证，N-01 与 N-07 已解决。剩余工作集中在**页面级多轮历史、O-03 自动检测优先、无障碍与诊断（v1.6.2）、英文完整文档/英文页自动 E2E、托管 CI/跨机复现**，以及**实体真机验证（52 项待执行，含 v1.6.0 的 8 项 D-D1～D-D8 与 v1.6.1 的 5 项 D-I1～D-I5）**；热词偏置的实际准确率增益仍需按 `DEVICE-VALIDATION.md` D-C3 用专名样本人工对比。 **v1.6.1 完成界面多语言自动检测**：系统语言 zh*→简体中文、其他→English，菜单可手动切换“跟随系统 / 简体中文 / English”；原生 474 条文案与英文页面 `index_en.html` 同步切换，新增 `UiTextTest` 33 项（JVM 合计 143），修复首次下载空间预检目录未创建问题；最终 APK **924,148 字节 / `4557090c5543f0bc1db6308c012789e31cf2ac47111e730e42427e5b1ce99dc2`**（33 条目）。真机清单 52 项（含 v1.6.1 D-I1～D-I5）仍待执行。
 
 ---
 
@@ -418,10 +429,12 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 | **v1.5.0** | 语音记录工作台 | 录音 `.json` schema v2 + 转写修订；重新转写已保存 WAV；“设为当前版本/比较/删除旧版本”；批量字幕（zip 或按片段分文件；可选偏移合并）；字幕文件 `.srt/.vtt` 分享；录音库入口“重新转写” | 旧录音可读可播放；重新转写不改原音频、不覆盖旧版本且失败无副作用；批量字幕与 v1.4.2 单片段输出一致；新增逻辑有单测、E2E/设备覆盖 |
 | **v1.5.1** | 识别准确率（热词/上下文） | “识别上下文”设置（标题/关键词、补充说明、相关文本、权重）；session/replay/file 三处应用；导入/清空；界面可查看当前生效内容；对历史录音重转录同样生效 | 无上下文时识别结果不变；上下文仅本地传给引擎；三类入口日志可确认生效；带 5–10 个专名样本的人工对比 |
 | **v1.6.0（已交付 2026-12-29）** | 下载与首启体验 | 前台服务通知显示下载进度/取消/暂停（已交付）；显式暂停与恢复（已交付）；下载前剩余空间检查（已交付）；首启失败页（重试、网络设置、离线说明，已交付）与三步引导（已交付）；“自动检测优先”（O-03，未并入，仍待办）、分屏向导（未做） | 模拟器已验证：前台服务 `dataSync` 合规（`isForeground=true`、类型 0x1）、通知/服务随任务结束清理、下载前空间检查代码路径、失败页与重试；**真机待验证**：通知权限允许/拒绝/重新授权、实际点按通知栏、后台/锁屏下载、真实存储不足（D-D1～D-D8） |
-| **v1.6.1** | 无障碍与诊断 | TalkBack、contentDescription、字体 200%、小屏/平板布局；日志搜索/标签筛选/分享；诊断导出结构化（JSON lines）；通知权限状态入口 | 主流程 TalkBack 无阻断；200% 字体无截断；日志可按标签筛选/分享 |
+| **v1.6.1（已交付 2026-12-29）** | 界面多语言自动检测 | 跟随系统语言（zh*→简体中文，其他→English）、菜单手动切换并确认重载、原生 474 条文案与英文页面 `index_en.html`、`UiTextTest` 与中英文页面/i18n 契约（已交付）；真实麦克风/通知点按与英文完整文档（仍中文）待后续 | 模拟器已验证 en-US/zh-CN 自动检测、手动切换、英文转写与失败页重试；真机 52 项待执行 |
+| **v1.6.2（已交付 2026-12-29）** | 长录音修复与诊断包 | 上游 issue #72 `overdue` 上限重编 WASM；Worker 出错自动停录/释放麦克风/保留文字/重建 Worker；原生错误弹窗与“下载诊断” ZIP（设备/WebView/页面状态/日志，不含正文）；已交付并通过模拟器/主机验证 | 模拟器/CI 已验证重建 WASM 转写、错误恢复后重转写、中英文诊断包下载与内容；真机长录音与真实崩溃恢复待 D-E1～D-E5 |
+| **v1.6.3（建议）** | 无障碍与诊断增强 | TalkBack、contentDescription、字体 200%、小屏/平板布局；日志搜索/标签筛选/分享；诊断导出结构化（JSON lines）；通知权限状态入口；英文完整文档与英文页自动 E2E | 主流程 TalkBack 无阻断；200% 字体无截断；日志可按标签筛选/分享 |
 | **v2.0（评估）** | 原生引擎 | 仅在“WebView 兼容性/性能/离线音频”成为主要阻塞且有指标证明时启动；先做技术 spike 评估体积、耗时、内存与模型复用 | 技术可行性与收益量化通过，另立计划 |
 
-> **执行进度（v1.6.0，2026-12-29）**：v1.4.3 本地发布工程已完成；v1.5.0 语音记录工作台、v1.5.1 热词/上下文偏置已交付；**v1.6.0 下载与首启体验已交付**（`DownloadService` dataSync 通知栏进度/暂停/继续/取消、应用内暂停/继续、下载前空间预检 +16 MiB、首启失败页/重试/网络设置/离线说明、三步引导、页面错误提示；模拟器已验应用内下载暂停/继续、通知显示与暂停/继续动作、断网清数据失败页/引导、恢复网络后重试；最终 APK 874,926 字节 / `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`，`ci.ps1 -CheckRepro` 通过，JVM 110 项、E2E_OK、APK_CHECK_OK、两次构建一致）。**真机 47 项验证（含 v1.6.0 的 D-D1～D-D8：通知权限拒绝/重新授权、真实点按通知、后台/锁屏下载、真实存储不足、网络设置按钮、引导跳过/功能清单路径）与偏置准确率人工样本对比仍待完成**。下一步按路线进入 v1.6.1（无障碍与诊断）；O-03 自动检测优先与分屏向导另行评估。
+> **执行进度（v1.6.2，2026-12-29）**：v1.4.3 本地发布工程、v1.5.0 语音记录工作台、v1.5.1 识别上下文、v1.6.0 下载与首启体验、v1.6.1 界面多语言自动检测、**v1.6.2 长录音 WASM 修复与诊断包**均已交付。v1.6.2 应用上游 issue #72 的 `overdue` 上限重编单线程 WASM，新增页面引擎错误恢复（停录/释放/保留/重建）、原生错误弹窗与“下载诊断”ZIP（`DiagnosticPack` + `DiagnosticPackTest` 23 项，JVM 合计 166），最终 APK **961,012 字节 / `bfef8bca1e60a5dcd89d08a4638b1e1f53a32cb14fe646cb3512f4c3e2eb7861`**（33 条目）。真机清单 57 项（含 v1.6.2 D-E1～D-E5）仍待执行；上轮 1.6.1 的 143 项/52 项记录保留在测试报告。
 
 ### 9.4 关键设计要点（供后续实施）
 
@@ -485,6 +498,22 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 - 可复现构建：在 `package_apk.py`/zip 写入时固定条目时间戳（`SOURCE_DATE_EPOCH` 或固定 1980-01-01），验证两次 `build-apk.ps1` 的 `classes.dex` 与最终 APK 哈希一致（d8/aapt2 若引入非确定因素需单独记录）；README/TEST-REPORT 中的哈希尽量由脚本生成，减少手工同步。
 - 代码结构：`MainActivity.java` 已 2,896 行；在 v1.5.0 之前建议把内置播放器（对话框 + MediaPlayer 逻辑）拆为包内 `RecordingPlayer`（或 `PlayerController`），把字幕/时间轴动作拆出 helper，降低继续加功能的回归面；`RecordingStore` 的修订逻辑先抽纯逻辑类并加 JVM 测试。
 
+**G. 界面多语言自动检测（v1.6.1 初版、v1.6.2 扩充文案；已落地）**
+
+- **语言检测**：`UiLocale` 读取共享偏好 `ui_language`（默认 `auto`）与系统语言；`auto` 下 `zh*`→`zh`，其他→`en`。`UiText.resolve()` 纯 Java 可测；`UiLocale.systemLanguage()` 始终读取 `Resources.getSystem()`，避免被覆盖的 Activity locale 影响“跟随系统”。
+- **双语资源**：所有中文 Java 字面量经 `UiText.t()` 包裹，`tools/ui_i18n_en.json` 保存 497 条原生映射（v1.6.2：489 条中文文案 + 8 条标点辅助）并由 `tools/gen_ui_text.py` 生成 `UiText.java`；`values-en/strings.xml` 提供顶部标题/副标题/四按钮/菜单英文资源。`MainActivity`、`DownloadService`、`BackgroundRecordingService` 的 `attachBaseContext` 应用 locale 并设置进程 `UiText` 语言。
+- **Web 页面**：中文 `index.html` 字节保持不变；`prepare_web_assets.py` 使用 `tools/web_i18n_en.json`（v1.6.2：96 条有序替换）生成 `index_en.html`，断言无 CJK；`WebAssetServer` 按 `UiText.isEnglish()` 在 `/web/index.html` 返回对应页面。页面状态前缀与 `UiText` 的 `正在下载`/`启动失败`/`模型下载失败` 英文值对齐，保证英文失败页检测。
+- **手动切换**：菜单新增“界面语言（跟随系统 / 简体中文 / English）”；确认后写入 `ui_language`、`recreate()`；录音/重新转写/下载中拒绝切换；切换会丢失当前页面未保存转写。未新增权限或网络访问。
+- **验证与边界**：`UiTextTest` 33 项断言（JVM 共 143）、页面契约新增英文页 14 标记/无 CJK/确定性、482 条映射（474 条中文文案 + 8 条标点辅助）覆盖/包裹/占位符检查；模拟器 en-US→English（含英文引导、主界面、失败页重试、TTS 文件转写 239 字/4 句）、zh-CN→中文、手动切换并返回跟随系统；英文主要对话框无未翻译中文；空间预检 `mkdirs()` 修复。English 模式下完整隐私政策/更新日志/修改说明正文仍为中文；真实设备项见 `DEVICE-VALIDATION.md` D-I1～D-I5。
+
+
+**H. 长录音修复与诊断包（v1.6.2，已落地）**
+
+- **引擎**：`tinyasr/src/session.rs` 的 `Session::frame()` 增加 `overdue = pos - open0 >= CAP && pos - full_at >= CAP / 4`，未提交区达到 20 秒且新增音频 5 秒时强制重解码，避免慢设备 `gap` 增长导致未提交区/内存无界增长（上游 issue #72）；补丁 `tools/patches/tinyasr-session-overdue.patch`，重编 `tinyasr.wasm`（888,359 字节 / `695bb665…`）与 `tinyasr-relaxed.wasm`（884,445 字节 / `bda9254d…`），模型与 API 未变。
+- **页面恢复**：Worker `error` 消息与 `onerror` 进入同一处理；有录音时 `closeMic`/停计时/结束“识别中”/合并未提交文字/保留 WAV 回放与保存/调用原生错误弹窗/触发自动保存，随后终止旧 Worker 并在当前页面重建（清模型表，按需重载）；恢复后提示并恢复按钮。文件模式保留 error 状态与已有文字。测试钩子 `__tinyasrSimulateEngineError` 仅用于 E2E/调试构建。
+- **诊断快照与下载**：页面 `__tinyasrDiagnosticSnapshot()` 只输出状态/计数/错误（无正文/音频）；`DiagnosticPack.buildZip()` 输出确定性 `report.txt`/`page-diagnostic.json`/`tinyasr.log`；`DiagLog.exportDiagnostics()` 写 MediaStore `下载/TinyASR/tinyasr-diagnostics-*.zip`（旧系统/失败回退）。诊断日志对话框“下载诊断/Download”与引擎错误弹窗“下载诊断包/Download bundle”均触发；英文文案与中文同步。
+- **测试**：`DiagnosticPackTest` 23 项（JVM 共 166）；`test_web_patch.py` 增加恢复/诊断钩子与禁止旧错误格式；E2E 增加诊断快照、模拟引擎错误恢复与恢复后真实转写；模拟器验证中英文菜单/对话框、ZIP 内容与调试构建错误弹窗一键下载。真机 57 项待执行（D-E1～D-E5）。
+
 ### 9.5 不建议 / 暂缓
 
 - **翻译、摘要/LLM 改写、云同步/云备份**：当前引擎只做转写（无翻译 API/模型），需要云端或新模型，违背“音频与文字不上传”的既有隐私承诺，并显著增加合规与成本；暂不做。
@@ -498,18 +527,19 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 
 | 类别 | 风险 / 依赖 | 应对 |
 |---|---|---|
-| 真实设备 | 静音模拟器掩盖麦克风、音频路由、分享接收、Android 8–9 问题；v1.6.0 通知权限（允许/拒绝/重新授权）、真实通知栏点按、后台/锁屏下载、真实存储不足、系统网络设置页与厂商后台限制均无法由模拟器覆盖；鸿蒙/卓易通无设备 | `DEVICE-VALIDATION.md` 真机清单 v1.6.0（47 项，含 D-D1～D-D8）；在 TEST-REPORT 记录设备/系统/WebView/通知权限状态；关键路径至少 1 台真机 + 若可借到鸿蒙/卓易通则补测；通知动作先用 `am startservice` 验证同一 action，真机再点按 |
+| 真实设备 | 静音模拟器掩盖麦克风、音频路由、分享接收、Android 8–9 问题；v1.6.0 通知权限/后台下载/真实存储不足；v1.6.1 系统语言/区域、各 ROM 行为与英文界面全流程无法由 ATD 覆盖；鸿蒙/卓易通无设备 | `DEVICE-VALIDATION.md` 真机清单 v1.6.2（57 项，含 D-D1～D-D8、D-I1～D-I5、D-E1～D-E5）；在 TEST-REPORT 记录设备/系统/WebView/语言；关键路径至少 1 台真机 + 若可借到鸿蒙/卓易通则补测 |
 | 数据兼容 | `.json` v2 迁移/旧版 APK 读取；修订膨胀 | 保持顶层镜像字段；schema 校验与回退；修订上限 + 体积上限；专项单测与“v1.4.2 安装包读取新文件”验证 |
 | 页面补丁 | 上游页面/Worker 文案与结构脆弱（E-02）；热词需改 Worker | 补丁契约测试；集中注入；每次升级上游先跑契约测试与 E2E；Worker 补丁保留无上下文回退路径 |
-| 权限与隐私 | 下载通知前台服务类型/权限；热词、修订、字幕文件分享带来新的数据说明 | 每个新权限在 Manifest/README/PRIVACY 同步（v1.6.0 已新增 `FOREGROUND_SERVICE_DATA_SYNC` 并更新 README/PRIVACY/CHANGELOG/CHANGES；`check_apk.py` 精确校验 7 权限）；下载通知在拒绝 `POST_NOTIFICATIONS` 时降级为无通知、应用内继续；热词与修订仅本地；导出/分享仅用户触发 |
-| 维护性 | `MainActivity` 已 3,602 行、`WebAssetServer` 1,066 行，继续堆功能易回归；v1.6.0 新增暂停/通知/失败页仍未自动化 | 优先拆 Player/字幕/下载通知动作；新增纯逻辑配 JVM 测试；把模拟器验证脚本化为 smoke（E-01），至少覆盖通知暂停/继续、失败页重试与版本/更新日志检查 |
+| 权限与隐私 | 下载通知前台服务/权限；热词、修订、字幕分享与界面语言偏好带来新的数据说明 | 每个新权限/偏好同步 Manifest/README/PRIVACY（v1.6.0 新增 `FOREGROUND_SERVICE_DATA_SYNC`；v1.6.1 新增本机 `ui_language` 偏好并同步 PRIVACY，无新增权限）；`check_apk.py` 精确校验 7 权限；下载通知拒绝时无通知但应用内继续；热词/界面语言仅本地；导出/分享仅用户触发 |
+| 维护性 | `MainActivity` 已 3,728 行、`WebAssetServer` 1,072 行、`DiagLog` 443 行、`UiText` 映射 497 条（489 中文 + 8 标点），继续堆功能易回归；引擎恢复/诊断包已有 E2E 与 JVM 覆盖，但真机与英文页独立 E2E 仍缺 | 新增界面中文文案必须同步 `ui_i18n_en.json` 并重新生成 `UiText.java`（契约测试会拦截遗漏）；优先拆 Player/字幕/下载通知动作；新增纯逻辑配 JVM 测试；模拟器 smoke 脚本化（E-01） |
 | 测试时间 | 模拟器冷启动与真机占用时间 | 把 smoke 脚本化（安装→启动→分享导入 TTS→时间轴→导出→播放器），CI 在有加速的 runner 上跑模拟器 |
 
-**每版本统一验收门禁**：`JAVA_TESTS_OK`（含新增断言）；`E2E_OK`；`build-apk.ps1` 成功且 `apksigner` v2+v3、`zipalign` 通过；32 条目无模型文件、权限清单与预期一致；包内 CHANGELOG/页面/许可与源同步；`TEST-REPORT.md` 新增对应摘要（测试/静态/设备/限制）；未验证的真实设备项明确列出，不默认已通过。
+**每版本统一验收门禁**：`JAVA_TESTS_OK`（含新增断言）；`E2E_OK`；`build-apk.ps1` 成功且 `apksigner` v2+v3、`zipalign` 通过；33 条目无模型文件、权限清单与预期一致；包内 CHANGELOG/页面/许可与源同步；`TEST-REPORT.md` 新增对应摘要（测试/静态/设备/限制）；未验证的真实设备项明确列出，不默认已通过。
 
 ### 9.7 推荐结论
 
-- **如果只做一件事**：做**真机验证 + 兼容性修复**（成本最低、信息量最大；`DEVICE-VALIDATION.md` 现有 **47 项**，其中 v1.6.0 新增 D-D1～D-D8，尤其通知权限允许/拒绝/重新授权、实际点按通知栏按钮、后台/锁屏下载、暂停期间断网、真实存储不足与实体机首启失败页/网络设置按钮）。
-- **v1.6.0 已交付**：下载通知栏进度/暂停/继续/取消（`dataSync` 前台服务）、应用内暂停/继续、下载前剩余空间预检（文件大小 + 16 MiB）、首启失败页（重试/网络设置/离线说明）、三步引导与页面错误提示；最终 APK 874,926 字节 / `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`，`ci.ps1 -CheckRepro`、110 项 JVM 断言、E2E 与 APK 校验均通过；模拟器已验证下载暂停/继续、通知服务与动作、断网首启失败页/引导与恢复网络后重试。
-- **下一步功能版本**：按路线推进 **v1.6.1 无障碍与诊断**（TalkBack、200% 字体、日志搜索/筛选/分享、通知权限状态入口），并单独评估 O-03 自动检测优先与分屏向导；热词偏置的实际增益仍需按 D-C3 用人工样本对比。
-- **v2.0 原生引擎** 暂缓，不建议在 v1.6 周期启动；下载与首启体验不改变“音频不上传”的架构，也不需要等真机验证结果。
+- **如果只做一件事**：做**真机验证 + 兼容性修复**（成本最低、信息量最大；`DEVICE-VALIDATION.md` 现有 **57 项**，含 v1.6.0 D-D1～D-D8、v1.6.1 D-I1～D-I5 与 v1.6.2 D-E1～D-E5：通知权限/实际点按/后台下载/真实存储不足、系统语言与区域、英文界面完整流程、真实长中文录音稳定性、引擎出错后的麦克风释放与诊断包回退）。
+- **v1.6.2 已交付**：上游 issue #72 `overdue` 上限重编单线程 WASM（长中文录音未提交区不再无界增长）；引擎出错自动停录、释放麦克风、保留已识别文字并重建 Worker；原生错误弹窗与“下载诊断”ZIP（`report.txt`/`page-diagnostic.json`/`tinyasr.log`，仅状态/计数/错误，不含正文与音频）；`DiagnosticPackTest` 23 项使 JVM 合计 166；最终 APK 961,012 字节 / `bfef8bca1e60a5dcd89d08a4638b1e1f53a32cb14fe646cb3512f4c3e2eb7861`，`ci.ps1 -CheckRepro`、E2E 与 APK 校验均通过；模拟器已验证中英文诊断包下载、错误恢复后再次转写与调试构建一键下载。
+- **下一步**：先完成 57 项真机清单（优先 D-E1 长中文录音、D-E2/D-E5 真实引擎错误的麦克风释放与自动保存）；再推进 **v1.6.3 无障碍与诊断增强**（TalkBack、200% 字体、日志搜索/筛选/分享、通知权限状态入口），并补英文完整文档与英文页自动 E2E，单独评估 O-03 自动检测优先与分屏向导；热词偏置实际增益仍需 D-C3 人工样本对比。
+- **v2.0 原生引擎** 暂缓，不建议在 v1.6 周期启动；界面多语言与下载/首启体验不改变“音频不上传”的架构。
+

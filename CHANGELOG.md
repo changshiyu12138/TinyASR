@@ -1,6 +1,65 @@
 # 版本更新日志 / 版本更新信息
 
-当前版本：**1.6.0**（versionCode 13）
+当前版本：**1.6.2**（versionCode 15）
+
+## 1.6.2 — 2026-12-29｜修复长录音 WASM 崩溃，新增诊断包下载
+
+**修复：长中文录音引擎崩溃（RuntimeError: unreachable / capacity_overflow）**
+- 根因：上游 `Session` 的未提交区在慢设备上会无界增长（dkaraush/tinyasr issue #72）：解码耗时增加使重解码间隔 `gap` 增大，未提交音频在等待期间继续累积，最终在 WASM 编码器 `pool::zeros` 触发容量溢出。中文连续语音/较少停顿与移动端较慢解码会放大该问题。
+- 在引擎 `src/session.rs` 应用上游 issue #72 建议的 overdue 上限：未提交区达到 CAP（20 秒）且距上次重解码新增音频达 CAP/4（5 秒）时不再等待 `gap`，强制重解码并让 `commit` 切回。补丁见 `tools/patches/tinyasr-session-overdue.patch`。
+- 重新构建单线程 WASM：`tinyasr.wasm` 888,359 字节 / `695bb665c40e18a30579fcbe01fa753fda687ef22933d332fdd4cddfb3967df5`；`tinyasr-relaxed.wasm` 884,445 字节 / `bda9254db19b906ba47c950614d88dbb570094cb3e3a6da029bf3a999e2bfc67`（原 885,977 / 881,201 字节）。模型文件、JS 接口与输出格式未变。
+
+**修复：引擎出错后的页面状态**
+- Worker `error` 消息或未捕获错误时：保留已识别文字并结束“识别中”，停止录音计时，释放麦克风（含原生 AudioRecord 回退桥），复位录音按钮与录音中标记；终止损坏的 Worker，并在当前页面自动重建新 Worker（重新加载 WASM/VAD/tinypar，模型按需重新加载）。恢复后提示“识别引擎已恢复，已保留已识别的文字。请重新开始录音或选择文件。”
+- 录音中出错时自动把本次录音/转写交给原生自动保存流程（若用户开启了“自动保存录音”）；页面保存按钮仍可用，已识别文字不会因崩溃丢失。
+- 新增页面测试钩子 `window.__tinyasrDiagnosticSnapshot`、`window.__tinyasrGetDiagnosticEncoded`、`window.__tinyasrSimulateEngineError`。
+
+**新增：日志搜集与诊断包下载**
+- 诊断日志对话框“保存”改为“下载诊断”，点击后先生成 `tinyasr-diagnostics-YYYYMMDD-HHmmss.zip` 并保存到 `下载/TinyASR/`（Android 10+ 通过 MediaStore，无需存储权限；旧版本或失败时回退应用外部/内部目录）。
+- 诊断包包含：`report.txt`（App 版本/包名、设备厂商/型号、Android 版本、WebView 版本、语言、麦克风权限、RAM、应用状态、页面诊断 JSON 与完整日志）、`page-diagnostic.json`（页面就绪状态、引擎/恢复次数、录音秒数与音频采样数、转写字数、时间轴段数、最近错误堆栈、Worker WASM 内存字节数等；不含转写正文与音频）、`tinyasr.log`（完整应用日志）。
+- 引擎出错时原生弹出“识别引擎出错”摘要，提供一键“下载诊断包”；页面通过新的 JS 桥 `onEngineError(message, wasRecording)` 上报。
+- 新增纯 Java `DiagnosticPack` 打包实现与 `DiagnosticPackTest` 23 项 JVM 断言；JVM 总数 143→166。
+- 诊断包与日志不包含转写正文、录音音频、文件内容、位置或联系人；包含设备与使用状态信息，保存/分享前由用户确认。
+
+**界面与文档**
+- 新增中英文文案同步生成；英文页面（`index_en.html`）与中文页面由同一上游页面及补丁生成；`UiText` 映射表 482→497 条（489 条中文文案 + 8 条标点辅助）。
+
+**验证与限制**
+- 最终 `tools/ci.ps1 -CheckRepro` 通过（退出码 0）：`PATCH_TEST_OK`（中文页 105,698 字节 / 10904376…，50 必需 + 10 禁止；英文页 105,399 字节 / c007d203…，18 标记无 CJK、96 条替换；原生映射 497 条）、JVM **166 项**断言（含 `DiagnosticPackTest` 23、`UiTextTest` 33）、`E2E_OK`（真实 WASM 转写 + 诊断快照 + 模拟引擎错误恢复后再次转写成功）、`REPRODUCIBLE_OK`、`APK_CHECK_OK`（33 条目、7 权限、18 类、包内页面/文档一致）。最终 APK 的字节数与 SHA-256 见 `README.md` 与 `TEST-REPORT.md`（`APK_CHECK_OK` 校验通过）。
+- 模拟器（Android 15 ATD，WebView 124）：中英文“下载诊断”生成 ZIP 到“下载/TinyASR/”（8–10 KiB，含 `report.txt`/`page-diagnostic.json`/`tinyasr.log`，解包与日志核对通过）；用调试构建（仅额外启用 `android:debuggable`，已删除）经 WebView CDP 触发引擎错误，验证页面自动重建恢复、原生中英文错误摘要与一键“下载诊断包”，生成的 ZIP 含 `lastError` 与 `recoveryCount=1`；最终非调试 APK 再次验证版本、英文/中文菜单与诊断下载。因模拟器 `-no-audio`，真实长录音稳定性与真实麦克风释放/自动保存仍待真机 D-E1/D-E2。
+- 详见 `TEST-REPORT.md` 的 v1.6.2 段；真机 57 项见 `DEVICE-VALIDATION.md`。
+- 上游 issue #72 的修复目前为本地补丁，并非上游合并版本；上游后续若合并，应以正式版本替换。
+- 长录音修复针对“未提交区无界增长”这一根因；若设备持续慢于实时，仍可能积压音频，但内存/解码长度受 CAP 约束；极慢设备仍可能因内存不足中止，需反馈诊断包。
+
+## 1.6.1 — 2026-12-29｜界面多语言自动检测（简体中文 / English）
+## 1.6.1 — 2026-12-29｜界面多语言自动检测（简体中文 / English）
+
+**新增：界面语言自动检测（跟随系统）**
+- 启动或重载界面时读取系统语言：简体中文系统（`zh*`）显示中文界面；其他系统语言（如 `en-US`、`ja`、`fr`）自动使用 **English** 界面。
+- 原生界面（菜单、对话框、Toast、通知、下载/后台服务、提示与状态）、Android 字符串资源（`values-en/strings.xml`）与 WebView 页面同步切换语言；新增 `UiText` / `UiLocale` 与 482 条原生映射（474 条中文文案 + 8 条标点辅助；`tools/ui_i18n_en.json`、`tools/gen_ui_text.py` 生成 `UiText.java`），并同步处理中文标点拼接（`（`/`）`/`。`/`：`等），避免英文界面出现中文标点或粘连。
+- 新增英文页面 `assets/web/index_en.html`：与中文页来自同一上游页面及补丁，由 `tools/web_i18n_en.json`（92 条替换）在生成时转换；英文页无中文残留，功能钩子、CSP、时间轴、字幕、识别上下文、错误响应体与下载状态与中文页一致。`WebAssetServer` 按当前界面语言提供 `index.html` 或 `index_en.html`；中文页字节不变。
+- 未新增权限、未新增网络访问、未修改 WASM 与模型；界面语言选择不影响模型缓存、录音、字幕与识别结果。
+
+**新增：手动切换界面语言**
+- 菜单新增“界面语言（跟随系统 / 简体中文 / English）”：默认“跟随系统”；选择“简体中文”或“English”后写入本机 SharedPreferences `settings` 的 `ui_language` 并重新加载界面与页面；选择“跟随系统”恢复自动检测。
+- 切换前弹出确认，提示会重新加载界面且当前页面未保存的转写文字会丢失；录音中、重新转写中或模型下载进行中禁止切换并提示先结束。
+- 手动选择优先于系统语言；切换语言保留模型缓存、设置、已保存录音、识别上下文等数据。
+
+**修复**
+- 首次安装时模型缓存目录尚未创建，`StatFs` 空间预检会被跳过；现在预检前先确保目录存在，首次下载也会执行剩余空间检查。
+
+**测试与构建**
+- 新增 `UiTextTest` 33 项 JVM 断言（系统语言解析、显式偏好覆盖、未知/空语言回退、关键英文文案、占位符与格式化、语言状态切换）；JVM 总数 110→**143 项**。
+- `tools/test_web_patch.py`：中文页契约保持 40 必需 + 9 禁止；新增英文页确定性/与仓库一致/14 个英文标记/无 CJK 检查、92 条英文替换与 482 条原生字典（474 条中文文案 + 8 条标点）覆盖/全部中文 Java 字面量已包裹/格式占位符一致检查；中英文页均执行脚本语法检查（各 6 个脚本块）。
+- `tools/check_apk.py`：必需资产新增 `assets/web/index_en.html`，必需类新增 `UiText`、`UiLocale`，并核对包内英文页与仓库一致、无 CJK。
+- 模拟器（Android 15 ATD、`-no-audio`）：系统 `en-US` + 默认“跟随系统”首次启动自动显示 English 引导与主界面；系统 `zh-CN` + “跟随系统”显示中文界面；菜单“Language”手动切换 English/简体中文后界面与页面同步重载并记录 `interface language changed to …`；英文界面下分享导入 17.3 秒英文 TTS WAV，自动检测 English（81%）、下载并校验 `en-ru-uk.tzf.gz`（33,400,935 字节），英文时间轴结果 239 字 / 4 句（`Done (English): about 6.8× faster…`）；英文 Downloads & cache、Recordings、Recognition context、Diagnostic log、Open-source licenses、Features & updates 等对话框无未翻译中文；检查 `UiTextTest`、`PATCH_TEST_OK`、`JAVA_TESTS_OK`、`E2E_OK`、`APK_CHECK_OK`、`REPRODUCIBLE_OK` 结果见 `TEST-REPORT.md`。
+- 中文界面回归：切换中文后的主界面与 v1.6.0 中文页面字节一致；中文页 `PATCH_TEST_OK`；模型/下载/转写流程沿用回归结果。
+
+**限制**
+- 界面支持简体中文与 English；其他系统语言统一回退 English，不提供其他界面翻译。
+- English 界面下内置的完整文档（`PRIVACY.md`、`CHANGELOG.md`、`CHANGES.md` 与许可通知正文）仍为中文/上游原文；界面中的隐私摘要、菜单、对话框与功能列表已英文显示。
+- 切换语言会重载页面并丢失当前页面未保存的转写；录音、重新转写或下载进行中不允许切换。
+- 真机系统语言切换、各厂商 ROM 语言区域、英文界面完整流程与英文文档需求尚待验证（`DEVICE-VALIDATION.md` 新增 D-I1～D-I5）。
 
 ## 1.6.0 — 2026-12-29｜下载与首启体验
 

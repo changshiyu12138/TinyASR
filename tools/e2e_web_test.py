@@ -281,10 +281,21 @@ def main():
             # v1.5.1: the worker applied the context to the file-transcription engine call
             ctx = page.evaluate("window.__tinyasrLastContext")
             print(f'[{label}] context applied: {ctx}')
-            if not (isinstance(ctx, dict) and ctx.get('kind') == 'file' and ctx.get('titleChars') == 10
+        if not (isinstance(ctx, dict) and ctx.get('kind') == 'file' and ctx.get('titleChars') == 10
                     and ctx.get('descriptionChars') == 8 and ctx.get('captionChars') == 8
                     and abs(ctx.get('score', 0) - 2.0) < 1e-6):
                 ok = False
+        # v1.6.2: the diagnostic snapshot collects state/counts/errors but never transcript text.
+        snap = page.evaluate("JSON.parse(window.__tinyasrDiagnosticSnapshot())")
+        snap_text = page.evaluate("window.__tinyasrDiagnosticSnapshot()")
+        print(f'[diagnostics] schema={snap.get("schema")} ready={snap.get("page", {}).get("ready")} '
+              f'chars={snap.get("transcript", {}).get("chars")} segments={snap.get("transcript", {}).get("timelineSegments")}')
+        if not (snap.get('schema') == 1 and snap.get('page', {}).get('ready')
+                and snap.get('transcript', {}).get('chars', 0) > 0
+                and 'text' not in snap.get('transcript', {})
+                and 'text' not in (snap.get('lastTranscription') or {})
+                and 'text' not in (snap.get('engine') or {})):
+            ok = False
         # a file that cannot be decoded must end in state=error (so re-transcription can report failure)
         bad = os.path.join(tempfile.gettempdir(), 'tinyasr-bad-audio.wav')
         with open(bad, 'wb') as f:
@@ -332,6 +343,31 @@ def main():
         print('[context] cleared default:', cleared)
         if not (isinstance(cleared, dict) and cleared.get('title') == '' and cleared.get('description') == ''
                 and cleared.get('caption') == '' and cleared.get('score') == 0):
+            ok = False
+        # v1.6.2: simulate an engine failure; the page must stop the session, rebuild the worker and recover.
+        page.evaluate("window.__tinyasrSimulateEngineError('RuntimeError: unreachable at simulated capacity_overflow')")
+        page.wait_for_function(
+            "() => { try { const s = JSON.parse(window.__tinyasrDiagnosticSnapshot()); "
+            "return s.page.ready && !s.page.engineDead && !s.page.engineRecovering && s.page.recoveryCount >= 1; } "
+            "catch (e) { return false; } }", timeout=30000)
+        rs = page.evaluate("JSON.parse(window.__tinyasrDiagnosticSnapshot())")
+        rstatus = page.inner_text('#status')
+        print(f'[recovery] ready={rs["page"]["ready"]} recoveryCount={rs["page"]["recoveryCount"]} '
+              f'lastError={str(rs["engine"]["lastError"])[:70]} status={rstatus[:60]}')
+        if not (rs['page']['workerPresent'] and rs['page']['recoveryCount'] >= 1
+                and 'simulated capacity_overflow' in str(rs['engine']['lastError'])
+                and ('恢复' in rstatus or 'recovered' in rstatus.lower())
+                and 'text' not in (rs.get('lastTranscription') or {})):
+            ok = False
+        # after recovery a normal file transcription must work again with the rebuilt worker (model reloads)
+        page.set_input_files('#file', en_wav)
+        page.wait_for_function(
+            "() => { try { const s = JSON.parse(decodeURIComponent(window.__tinyasrGetLastTranscriptionEncoded())); "
+            "return s.state === 'done' && (s.text || '').trim().length > 0; } catch (e) { return false; } }",
+            timeout=90000)
+        after = page.evaluate("JSON.parse(decodeURIComponent(window.__tinyasrGetLastTranscriptionEncoded()))")
+        print(f'[recovery] file transcription after recovery: state={after.get("state")} chars={len(after.get("text") or "")}')
+        if not (after.get('state') == 'done' and (after.get('text') or '').strip()):
             ok = False
         browser.close()
     httpd.shutdown()

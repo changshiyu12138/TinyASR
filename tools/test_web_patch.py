@@ -12,6 +12,7 @@ Exit code 0 and "PATCH_TEST_OK" on success; non-zero with "PATCH_TEST_FAILED" ot
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -46,6 +47,16 @@ REQUIRED_MARKERS = [
     'window.__tinyasrGetLastTranscriptionEncoded',
     'window.__tinyasrGetContext',
     'window.__tinyasrSetContext',
+    'window.__tinyasrOnWorker',
+    'window.__tinyasrEngineError',
+    'window.__tinyasrRecoverEngine',
+    'window.__tinyasrDiagnosticSnapshot',
+    'window.__tinyasrGetDiagnosticEncoded',
+    'window.__tinyasrSimulateEngineError',
+    'window.__tinyasrEngineError(m.text, m.diag)',
+    'worker.onmessage = (window.__tinyasrOnWorker || onWorker)',
+    'tinyasrAndroid.onEngineError',
+    '__diag = { wasmMemoryBytes:',
     'tinyasr_file_set_context',
     'tinyasr_session_set_context',
     'await plain.text()',
@@ -77,10 +88,120 @@ FORBIDDEN_MARKERS = [
     '>Clear</button>',
     '■ Stop',
     '● Record',
+    'postMessage({ type: "error", text: String(err && err.stack || err) })',
 ]
 SHOULD_BE_ABSENT_EXACT = [
     'navigator.serviceWorker.register("sw.js")',
 ]
+ENGLISH_MARKERS = [
+    '<html lang="en">',
+    '<title>TinyASR Offline Transcription</title>',
+    'Auto-detect language (recommended)',
+    '● Start recording',
+    '■ Stop',
+    'The transcript will appear here.',
+    'window.__tinyasrGetPlainText',
+    'window.__tinyasrImportSharedFile',
+    'window.__tinyasrGetContext',
+    'tinyasr_session_set_context',
+    'tinyasr_file_set_context',
+    'await plain.text()',
+    'Model download failed (',
+    'Startup failed: ',
+    'Recognition engine error',
+    'window.__tinyasrDiagnosticSnapshot',
+    'window.__tinyasrOnWorker',
+    'window.__tinyasrRecoverEngine',
+]
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+FMT_RE = re.compile(r"%(?:\d+\$)?[-+ #0,(]*\d*(?:\.\d+)?[a-zA-Z%]")
+
+
+def java_cjk_literals(path):
+    """Yield (raw_literal_start, decoded_value) for double-quoted Java literals containing CJK,
+    skipping comments and char literals. Mirrors the wrapping done by the i18n migration."""
+    src = open(path, encoding="utf-8").read()
+    i, n = 0, len(src)
+    out = []
+    def decode(raw):
+        def repl(m):
+            e = m.group(1)
+            mp = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "'": "'", "\\": "\\"}
+            if e in mp:
+                return mp[e]
+            if e.startswith("u"):
+                return chr(int(e[1:], 16))
+            return e
+        return re.sub(r"\\(u[0-9a-fA-F]{4}|.)", repl, raw)
+    while i < n:
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j + 1
+            continue
+        if src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        c = src[i]
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if src[j] == "\\":
+                    j += 2
+                    continue
+                if src[j] == '"':
+                    break
+                j += 1
+            raw = src[i + 1:j]
+            if CJK_RE.search(raw):
+                out.append((i, decode(raw)))
+            i = j + 1
+            continue
+        if c == "'":
+            j = i + 1
+            while j < n:
+                if src[j] == "\\":
+                    j += 2
+                    continue
+                if src[j] == "'":
+                    break
+                j += 1
+            i = j + 1
+            continue
+        i += 1
+    return src, out
+
+
+def check_i18n(root, check):
+    """v1.6.1: every Chinese UI literal is wrapped with UiText.t() and has an English entry."""
+    java_dir = os.path.join(root, "app", "src", "main", "java", "com", "tinyasr", "mobile")
+    mapping = json.load(open(os.path.join(root, "tools", "ui_i18n_en.json"), encoding="utf-8"))
+    unwrapped, missing = [], []
+    values = set()
+    for fn in sorted(os.listdir(java_dir)):
+        if not fn.endswith(".java") or fn == "UiText.java":
+            continue
+        src, lits = java_cjk_literals(os.path.join(java_dir, fn))
+        for start, val in lits:
+            values.add(val)
+            if not src[:start].rstrip().endswith("t("):
+                unwrapped.append(fn + ": " + val[:40])
+            if val not in mapping or not str(mapping[val]).strip():
+                missing.append(fn + ": " + val[:40])
+    # Punctuation-only helper keys (e.g. "（", "。") are not Han literals; ignore them here.
+    extra = sorted(k for k in (set(mapping) - values) if CJK_RE.search(k))
+    bad_en = [k[:36] for k, v in mapping.items() if not str(v).strip() or CJK_RE.search(str(v))]
+    ph_bad = []
+    for k, v in mapping.items():
+        if sorted(FMT_RE.findall(k)) != sorted(FMT_RE.findall(str(v))):
+            ph_bad.append(k[:40])
+    check("i18n: every Chinese Java literal is wrapped with UiText.t()", not unwrapped, "; ".join(unwrapped[:5]))
+    check("i18n: English dictionary covers all Chinese Java literals (%d keys)" % len(mapping),
+          not missing and not extra,
+          ("missing=" + "; ".join(missing[:4]) if missing else "") + (" extra=" + "; ".join(extra[:4]) if extra else ""))
+    check("i18n: English translations are non-empty and contain no CJK", not bad_en, "; ".join(bad_en[:6]))
+    check("i18n: format placeholders preserved in translations", not ph_bad, "; ".join(ph_bad[:6]))
+    return len(mapping), len(values)
 
 
 def sha256(path):
@@ -127,6 +248,7 @@ def main():
     root = os.path.abspath(args.root)
     src_web = args.src_web or os.path.join(os.path.dirname(root), "tinyasr", "web")
     repo_page = os.path.join(root, "app", "src", "main", "assets", "web", "index.html")
+    repo_page_en = os.path.join(root, "app", "src", "main", "assets", "web", "index_en.html")
     failures = []
     notes = []
 
@@ -151,10 +273,16 @@ def main():
                 check("regeneration is deterministic (two runs byte-identical)", sha256(p1) == sha256(p2))
                 check("checked-in page matches regenerated page", sha256(p1) == sha256(repo_page),
                       "run: python tools/prepare_web_assets.py")
+                p1e = os.path.join(t1, "index_en.html")
+                p2e = os.path.join(t2, "index_en.html")
+                check("English page regeneration is deterministic (two runs byte-identical)", sha256(p1e) == sha256(p2e))
+                check("checked-in English page matches regenerated page", sha256(p1e) == sha256(repo_page_en),
+                      "run: python tools/prepare_web_assets.py")
                 for w in ("tinyasr.wasm", "tinyasr-relaxed.wasm"):
                     check("generated %s matches upstream" % w,
                           sha256(os.path.join(t1, w)) == sha256(os.path.join(src_web, w)))
                 html = open(p1, encoding="utf-8").read()
+                html_en = open(p1e, encoding="utf-8").read()
                 gen_page = p1
             else:
                 html = open(repo_page, encoding="utf-8").read()
@@ -168,6 +296,12 @@ def main():
         gen_page = None
         notes.append("upstream source not found (%s); regeneration compare skipped, checked-in page tested" % src_web)
 
+    if not os.path.isfile(repo_page_en):
+        failures.append("missing English page: " + repo_page_en)
+        html_en = ""
+    elif not have_src:
+        html_en = open(repo_page_en, encoding="utf-8").read()
+
     # ---- 2) contract markers ----
     for m in REQUIRED_MARKERS:
         check("requires marker: " + (m[:70] + ("…" if len(m) > 70 else "")), m in html)
@@ -175,6 +309,16 @@ def main():
         check("forbids upstream/English marker: " + (m[:60] + ("…" if len(m) > 60 else "")), m not in html)
     for m in SHOULD_BE_ABSENT_EXACT:
         check("service worker branch removed", m not in html)
+    for m in ENGLISH_MARKERS:
+        check("English page requires marker: " + (m[:70] + ("…" if len(m) > 70 else "")), m in html_en)
+    check("English page contains no CJK characters", bool(html_en) and not CJK_RE.search(html_en))
+
+    # ---- 2b) native UI dictionary / literal wrapping coverage ----
+    try:
+        n_keys, n_lits = check_i18n(root, check)
+        notes.append("native i18n: %d dictionary entries cover %d wrapped distinctive literals" % (n_keys, n_lits))
+    except Exception as e:
+        check("i18n checks run", False, str(e)[:300])
 
     # ---- 3) JS syntax ----
     if not args.skip_node:
@@ -184,7 +328,12 @@ def main():
                 notes.append(res[0])
             else:
                 msg, ok, bad = res
-                check("node --check generated scripts (" + msg + ")", ok, "; ".join(bad)[:500])
+                check("node --check generated Chinese scripts (" + msg + ")", ok, "; ".join(bad)[:500])
+            if html_en:
+                res_en = node_check_scripts(html_en)
+                if len(res_en) == 3:
+                    msg_en, ok_en, bad_en = res_en
+                    check("node --check generated English scripts (" + msg_en + ")", ok_en, "; ".join(bad_en)[:500])
         else:
             notes.append("node --check skipped (no regenerated page)")
 
@@ -194,7 +343,10 @@ def main():
     if failures:
         print("PATCH_TEST_FAILED (%d): %s" % (len(failures), "; ".join(failures[:8])))
         return 1
-    print("PATCH_TEST_OK page_sha256=%s bytes=%d" % (sha256(repo_page), os.path.getsize(repo_page)))
+    en_sha = sha256(repo_page_en) if os.path.isfile(repo_page_en) else "-"
+    en_len = os.path.getsize(repo_page_en) if os.path.isfile(repo_page_en) else 0
+    print("PATCH_TEST_OK page_sha256=%s bytes=%d en_page_sha256=%s en_bytes=%d" % (
+        sha256(repo_page), os.path.getsize(repo_page), en_sha, en_len))
     return 0
 
 

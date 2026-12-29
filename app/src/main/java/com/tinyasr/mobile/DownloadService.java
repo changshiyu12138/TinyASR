@@ -1,5 +1,7 @@
 package com.tinyasr.mobile;
 
+import static com.tinyasr.mobile.UiText.t;
+
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -104,6 +106,11 @@ public class DownloadService extends Service {
     }
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(UiLocale.wrap(base));
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
         WebAssetServer srv = WebAssetServer.getCurrent();
@@ -194,8 +201,8 @@ public class DownloadService extends Service {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "模型下载", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("正在下载模型/组件时显示进度与暂停、取消操作");
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, t("模型下载"), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(t("正在下载模型/组件时显示进度与暂停、取消操作"));
             ch.setShowBadge(false);
             ch.setSound(null, null);
             nm.createNotificationChannel(ch);
@@ -214,23 +221,23 @@ public class DownloadService extends Service {
 
         int pct = snap.total > 0 ? (int) Math.min(100L, snap.got * 100L / snap.total) : 0;
         String title;
-        if (snap.running == 0 && snap.paused > 0) title = "模型下载已暂停";
-        else title = "正在下载模型";
+        if (snap.running == 0 && snap.paused > 0) title = t("模型下载已暂停");
+        else title = t("正在下载模型");
 
         StringBuilder text = new StringBuilder();
         if (snap.active <= 1 && !snap.firstName.isEmpty()) {
             text.append(snap.firstName).append("  ");
         } else if (snap.active > 1) {
-            text.append(snap.active).append(" 个文件  ");
+            text.append(snap.active).append(t(" 个文件  "));
         }
         if (snap.total > 0) {
             text.append(String.format(Locale.US, "%.1f / %.1f MiB (%d%%)", snap.got / 1048576.0,
                     snap.total / 1048576.0, pct));
         } else {
-            text.append("准备中…");
+            text.append(t("准备中…"));
         }
         if (snap.paused > 0 && snap.running > 0) {
-            text.append(" · ").append(snap.paused).append(" 个已暂停");
+            text.append(" · ").append(snap.paused).append(t(" 个已暂停"));
         }
 
         Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
@@ -250,16 +257,16 @@ public class DownloadService extends Service {
         if (snap.running > 0) {
             Intent pause = new Intent(this, DownloadService.class).setAction(ACTION_PAUSE_ALL);
             PendingIntent pi = PendingIntent.getService(this, 11, pause, flags);
-            b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_pause, "暂停", pi).build());
+            b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_pause, t("暂停"), pi).build());
         }
         if (snap.paused > 0) {
             Intent resume = new Intent(this, DownloadService.class).setAction(ACTION_RESUME_ALL);
             PendingIntent pi = PendingIntent.getService(this, 12, resume, flags);
-            b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_play, "继续", pi).build());
+            b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_play, t("继续"), pi).build());
         }
         Intent cancel = new Intent(this, DownloadService.class).setAction(ACTION_CANCEL_ALL);
         PendingIntent cancelPi = PendingIntent.getService(this, 13, cancel, flags);
-        b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "取消下载", cancelPi).build());
+        b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, t("取消下载"), cancelPi).build());
         if (Build.VERSION.SDK_INT >= 31) {
             b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         }

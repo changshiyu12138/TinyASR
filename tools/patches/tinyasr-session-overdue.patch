@@ -1,0 +1,18 @@
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -610,9 +610,14 @@
+         let refresh = if self.opt.low_cpu { REFRESH * 2 } else { REFRESH };
+         // not on the first moments of a sound: the model guesses whole words from 40 ms of it
+         let onset = voiced && self.vf.iter().rev().take(ONSET).any(|v| !v);
++        // Android patch (upstream issue #72): when a slow device's re-decode takes longer than the audio that arrived
++        // since the last one, waiting for `gap` lets the open region grow without bound (memory and decode time keep
++        // rising until WASM aborts). Once the open region has reached CAP, re-decode again after CAP / 4 of new audio
++        // regardless of `gap`, so `commit` can cut it back. On fast devices `overdue` is never reached.
++        let overdue = self.pos - self.open0 >= CAP && self.pos - self.full_at >= CAP / 4;
+         if self.full_dirty
+             && !onset
+-            && (self.pos - self.full_at) as f64 >= self.gap
++            && (overdue || (self.pos - self.full_at) as f64 >= self.gap)
+             && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
+         {
+             self.redecode(false);

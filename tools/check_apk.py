@@ -38,10 +38,10 @@ REQUIRED_CLASSES = [
     "MainActivity", "WebAssetServer", "RecordingStore", "RecordingProvider",
     "SubtitleFormatter", "RecordingNaming", "ResumePlanner", "QuotaPlanner",
     "PcmResampler", "NativeMic", "BackgroundRecordingService", "DownloadService", "AppSettings",
-    "AllowedModels", "DiagLog",
+    "AllowedModels", "DiagLog", "UiText", "UiLocale", "DiagnosticPack",
 ]
 REQUIRED_ASSETS = [
-    "assets/web/index.html", "assets/web/tinyasr.wasm", "assets/web/tinyasr-relaxed.wasm",
+    "assets/web/index.html", "assets/web/index_en.html", "assets/web/tinyasr.wasm", "assets/web/tinyasr-relaxed.wasm",
     "assets/model-manifest.json", "assets/licenses/CHANGELOG.md", "assets/licenses/PRIVACY.md",
     "assets/licenses/CHANGES.md", "assets/licenses/THIRD_PARTY_NOTICES.md",
     "assets/licenses/tinyasr-LICENSE.txt",
@@ -132,6 +132,14 @@ def main():
         check("packaged page byte-identical to repo page", sha256_bytes(z.read("assets/web/index.html")) == sha256(repo_page))
         for m in PAGE_MARKERS:
             check("page marker: " + m, m in page)
+    repo_page_en = os.path.join(root, "app", "src", "main", "assets", "web", "index_en.html")
+    if "assets/web/index_en.html" in names and os.path.isfile(repo_page_en):
+        page_en = z.read("assets/web/index_en.html").decode("utf-8", errors="replace")
+        check("packaged English page byte-identical to repo page",
+              sha256_bytes(z.read("assets/web/index_en.html")) == sha256(repo_page_en))
+        for m in PAGE_MARKERS:
+            check("English page marker: " + m, m in page_en)
+        check("English page contains no CJK characters", not re.search(r"[\u4e00-\u9fff]", page_en))
     repo_manifest = os.path.join(root, "app", "src", "main", "assets", "model-manifest.json")
     if "assets/model-manifest.json" in names and os.path.isfile(repo_manifest):
         check("packaged model-manifest.json identical to repo", sha256_bytes(z.read("assets/model-manifest.json")) == sha256(repo_manifest))

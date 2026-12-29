@@ -1,5 +1,7 @@
 package com.tinyasr.mobile;
 
+import static com.tinyasr.mobile.UiText.t;
+
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -593,7 +595,7 @@ final class RecordingStore {
                     while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
                 }
                 DiagLog.i("rec", "exported " + r.wav.getName() + " to Music/TinyASR/" + fileName);
-                return "已导出到：音乐/TinyASR/" + fileName;
+                return t("已导出到：音乐/TinyASR/") + fileName;
             }
             // Android 8-9: the public Music directory needs WRITE_EXTERNAL_STORAGE, which this app does
             // not request. Try it anyway (it may be granted by the system/user), then fall back to the
@@ -603,7 +605,7 @@ final class RecordingStore {
             try {
                 copyWav(r.wav, target);
                 DiagLog.i("rec", "exported " + r.wav.getName() + " to " + target.getAbsolutePath());
-                return "已导出到：" + target.getAbsolutePath();
+                return t("已导出到：") + target.getAbsolutePath();
             } catch (Throwable publicError) {
                 DiagLog.w("rec", "public Music export failed (" + publicError.getMessage()
                         + "); falling back to app-specific external Music");
@@ -612,10 +614,10 @@ final class RecordingStore {
             File fallback = new File(fallbackDir, fileName);
             copyWav(r.wav, fallback);
             DiagLog.i("rec", "exported " + r.wav.getName() + " to app-specific " + fallback.getAbsolutePath());
-            return "已导出到应用专属目录：" + fallback.getAbsolutePath();
+            return t("已导出到应用专属目录：") + fallback.getAbsolutePath();
         } catch (Throwable t) {
             DiagLog.e("rec", "export failed for " + r.wav.getName(), t);
-            return "导出失败：" + t.getMessage();
+            return t("导出失败：") + t.getMessage();
         }
     }
 

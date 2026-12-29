@@ -1,5 +1,7 @@
 package com.tinyasr.mobile;
 
+import static com.tinyasr.mobile.UiText.t;
+
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
@@ -167,7 +169,7 @@ public class MainActivity extends Activity {
             if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 DiagLog.i("mic", "ACTION_AUDIO_BECOMING_NOISY (headset unplugged / audio route changed)");
                 if (recordingActive || (nativeMic != null && nativeMic.isRunning())) {
-                    stopActiveRecording("耳机已断开，已停止录音。");
+                    stopActiveRecording(t("耳机已断开，已停止录音。"));
                 }
             }
         }
@@ -182,7 +184,7 @@ public class MainActivity extends Activity {
                 || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             hasAudioFocus = false;
             if (recordingActive || (nativeMic != null && nativeMic.isRunning())) {
-                stopActiveRecording("其他应用正在使用音频，已停止录音。");
+                stopActiveRecording(t("其他应用正在使用音频，已停止录音。"));
             }
         }
     };
@@ -265,6 +267,11 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(UiLocale.wrap(base));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         DiagLog.init(getApplicationContext());
@@ -301,7 +308,7 @@ public class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     WebView w = webView;
                     if (w != null) {
-                        String quoted = JSONObject.quote("原生录音中断：" + message);
+                        String quoted = JSONObject.quote(t("原生录音中断：") + message);
                         w.evaluateJavascript("window.__tinyasrOnNativeMicError && window.__tinyasrOnNativeMicError(" + quoted + ")", null);
                     }
                 });
@@ -373,7 +380,7 @@ public class MainActivity extends Activity {
         }
         DiagLog.i("share", "ACTION_SEND received: candidates=" + candidates + ", type=" + type);
         if (candidates.isEmpty()) {
-            toast("没有收到可导入的音频/视频文件");
+            toast(t("没有收到可导入的音频/视频文件"));
             return;
         }
         importSharedUri(candidates, type);
@@ -384,7 +391,7 @@ public class MainActivity extends Activity {
         sharedMime = mime;
         sharedReady = false;
         if (assetServer != null) assetServer.setSharedMime(mime);
-        toast("正在导入分享的文件…");
+        toast(t("正在导入分享的文件…"));
         ioExecutor.execute(() -> {
             String displayName = "shared_audio";
             long copied = 0;
@@ -412,17 +419,17 @@ public class MainActivity extends Activity {
                 final String importedName = displayName;
                 mainHandler.post(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        toast("已导入 " + importedName + "，准备转写…");
+                        toast(t("已导入 ") + importedName + t("，准备转写…"));
                         maybeImportShared();
                     }
                 });
             } catch (Throwable t) {
                 DiagLog.e("share", "cannot import shared file: " + t);
                 final String hint = (t instanceof SecurityException)
-                        ? "读取分享文件被系统拒绝，请改用“选择音频/视频…”，或从发送方应用直接分享给 TinyASR"
+                        ? t("读取分享文件被系统拒绝，请改用“选择音频/视频…”，或从发送方应用直接分享给 TinyASR")
                         : String.valueOf(t.getMessage());
                 mainHandler.post(() -> {
-                    if (!isFinishing() && !isDestroyed()) toast("导入失败：" + hint);
+                    if (!isFinishing() && !isDestroyed()) toast(t("导入失败：") + hint);
                 });
             }
         });
@@ -684,10 +691,10 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 } catch (Exception e) {
                     DiagLog.w("page", "cannot open link: " + e);
-                    toast("无法打开链接：" + uri);
+                    toast(t("无法打开链接：") + uri);
                 }
             } else {
-                toast("已阻止不支持的链接");
+                toast(t("已阻止不支持的链接"));
             }
             return true;
         }
@@ -715,7 +722,7 @@ public class MainActivity extends Activity {
                     + " desc=" + error.getDescription() + " url=" + (request == null ? "?" : request.getUrl()));
             if (main) {
                 loadingBar.setVisibility(View.GONE);
-                toast("页面加载失败，请重新打开应用");
+                toast(t("页面加载失败，请重新打开应用"));
             }
         }
 
@@ -728,7 +735,7 @@ public class MainActivity extends Activity {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             DiagLog.e("page", "onRenderProcessGone didCrash=" + detail.didCrash());
-            toast("页面渲染进程已退出，正在重新加载");
+            toast(t("页面渲染进程已退出，正在重新加载"));
             mainHandler.postDelayed(() -> {
                 if (!isFinishing() && !isDestroyed()) recreate();
             }, 500);
@@ -791,15 +798,15 @@ public class MainActivity extends Activity {
             if (intent.resolveActivity(getPackageManager()) == null) {
                 pendingFileCallback = null;
                 DiagLog.w("ui", "no system file picker available for audio/video");
-                toast("未找到系统文件选择器；请从文件管理器/其他应用“分享”音频或视频到 TinyASR");
+                toast(t("未找到系统文件选择器；请从文件管理器/其他应用“分享”音频或视频到 TinyASR"));
                 return false;
             }
             try {
-                startActivityForResult(Intent.createChooser(intent, "选择音频或视频文件"), REQ_FILE);
+                startActivityForResult(Intent.createChooser(intent, t("选择音频或视频文件")), REQ_FILE);
             } catch (Exception e) {
                 DiagLog.w("ui", "file chooser failed: " + e);
                 pendingFileCallback = null;
-                toast("无法打开文件选择器");
+                toast(t("无法打开文件选择器"));
                 return false;
             }
             return true;
@@ -863,7 +870,7 @@ public class MainActivity extends Activity {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             DiagLog.i("bg", "POST_NOTIFICATIONS granted=" + granted);
             if (!granted) {
-                toast("未允许通知：后台录音仍在进行，但状态栏不会显示停止按钮（可在系统设置开启通知）");
+                toast(t("未允许通知：后台录音仍在进行，但状态栏不会显示停止按钮（可在系统设置开启通知）"));
             }
         }
     }
@@ -881,12 +888,12 @@ public class MainActivity extends Activity {
         micGuidanceShownAt = System.currentTimeMillis();
         DiagLog.i("perm", "mic guidance shown; canAskAgain=" + canAskAgain);
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("需要麦克风权限")
-                .setMessage("录音转写需要麦克风权限。语音只在本机识别，不会上传。\n\n"
+                .setTitle(t("需要麦克风权限"))
+                .setMessage(t("录音转写需要麦克风权限。语音只在本机识别，不会上传。\n\n")
                         + (askAgain
-                        ? "请选择“重新授权”再允许一次；如果系统不再弹窗，请到系统设置中手动开启。"
-                        : "系统已不再弹出权限窗口（可能选择了“禁止且不再询问”），请到系统设置中手动开启。"))
-                .setPositiveButton(askAgain ? "重新授权" : "去设置", (d, w) -> {
+                        ? t("请选择“重新授权”再允许一次；如果系统不再弹窗，请到系统设置中手动开启。")
+                        : t("系统已不再弹出权限窗口（可能选择了“禁止且不再询问”），请到系统设置中手动开启。")))
+                .setPositiveButton(askAgain ? t("重新授权") : t("去设置"), (d, w) -> {
                     micGuidanceShownAt = 0L;
                     if (askAgain) {
                         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
@@ -894,10 +901,10 @@ public class MainActivity extends Activity {
                         openAppSettings();
                     }
                 })
-                .setNegativeButton("取消", null);
+                .setNegativeButton(t("取消"), null);
         if (askAgain) {
             // Extra escape hatch when the system dialog can still be shown.
-            builder.setNeutralButton("去设置", (d, w) -> {
+            builder.setNeutralButton(t("去设置"), (d, w) -> {
                 micGuidanceShownAt = 0L;
                 openAppSettings();
             });
@@ -912,7 +919,7 @@ public class MainActivity extends Activity {
             startActivity(intent);
         } catch (Throwable t) {
             DiagLog.w("perm", "cannot open app settings: " + t);
-            toast("无法打开系统设置，请手动进入：设置 → 应用 → TinyASR 语音转写 → 权限");
+            toast(t("无法打开系统设置，请手动进入：设置 → 应用 → TinyASR 语音转写 → 权限"));
         }
     }
 
@@ -959,10 +966,10 @@ public class MainActivity extends Activity {
         fetchTranscript(text -> {
             if (text == null || text.trim().isEmpty()) {
                 DiagLog.i("ui", "copy transcript: empty");
-                toast("暂无可复制的转写内容，请先录音或选择音频转写");
+                toast(t("暂无可复制的转写内容，请先录音或选择音频转写"));
                 return;
             }
-            copyToClipboard(text, "转写文字");
+            copyToClipboard(text, t("转写文字"));
         });
     }
 
@@ -970,11 +977,11 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) {
             DiagLog.w("ui", "clipboard service unavailable");
-            toast("系统剪贴板不可用");
+            toast(t("系统剪贴板不可用"));
             return;
         }
         ClipData clip = ClipData.newPlainText("TinyASR " + label, text);
-        if (!"诊断日志".equals(label) && Build.VERSION.SDK_INT >= 33) {
+        if (!t("诊断日志").equals(label) && Build.VERSION.SDK_INT >= 33) {
             try {
                 PersistableBundle extras = new PersistableBundle();
                 extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
@@ -983,7 +990,7 @@ public class MainActivity extends Activity {
         }
         cm.setPrimaryClip(clip);
         DiagLog.i("ui", "copied " + label + " to clipboard (" + text.length() + " chars)");
-        toast("已复制" + label + "（" + text.length() + " 字符）");
+        toast(t("已复制") + label + t("（") + text.length() + t(" 字符）"));
     }
 
     private String readClipboard() {
@@ -1011,7 +1018,7 @@ public class MainActivity extends Activity {
             et.setTextSize(16f);
             et.setText(initial == null ? "" : initial);
             et.setSelection(et.getText().length());
-            et.setHint("这里显示当前转写结果；可以编辑，也可以长按或点“粘贴”加入剪贴板文字…");
+            et.setHint(t("这里显示当前转写结果；可以编辑，也可以长按或点“粘贴”加入剪贴板文字…"));
 
             int pad = dp(20);
             FrameLayout box = new FrameLayout(this);
@@ -1020,26 +1027,26 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             final AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle("编辑 / 粘贴文本")
+                    .setTitle(t("编辑 / 粘贴文本"))
                     .setView(box)
-                    .setPositiveButton("复制全部", null)
-                    .setNeutralButton("粘贴", null)
-                    .setNegativeButton("关闭", null)
+                    .setPositiveButton(t("复制全部"), null)
+                    .setNeutralButton(t("粘贴"), null)
+                    .setNegativeButton(t("关闭"), null)
                     .create();
             dialog.setOnShowListener(d -> {
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                     String t = et.getText().toString();
                     if (t.trim().isEmpty()) {
-                        toast("文本为空，没有可复制的内容");
+                        toast(t("文本为空，没有可复制的内容"));
                     } else {
-                        copyToClipboard(t, "文本");
+                        copyToClipboard(t, t("文本"));
                     }
                 });
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
                     String clip = readClipboard();
                     if (clip.isEmpty()) {
                         DiagLog.i("ui", "paste: clipboard empty");
-                        toast("剪贴板为空");
+                        toast(t("剪贴板为空"));
                         return;
                     }
                     int start = Math.max(0, et.getSelectionStart());
@@ -1088,9 +1095,9 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(6), dp(6), dp(6), 0);
-        final Button bWifi = dialogButton(AppSettings.wifiOnly(this) ? "仅 Wi‑Fi：开" : "仅 Wi‑Fi：关");
-        final Button bQuota = dialogButton("限额 " + quotaLabel());
-        final Button bClear = dialogButton("清除全部");
+        final Button bWifi = dialogButton(AppSettings.wifiOnly(this) ? t("仅 Wi‑Fi：开") : t("仅 Wi‑Fi：关"));
+        final Button bQuota = dialogButton(t("限额 ") + quotaLabel());
+        final Button bClear = dialogButton(t("清除全部"));
         for (Button b : new Button[]{bWifi, bQuota, bClear}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.setMargins(dp(3), 0, dp(3), 0);
@@ -1100,9 +1107,9 @@ public class MainActivity extends Activity {
         box.addView(row);
 
         final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("下载与缓存")
+                .setTitle(t("下载与缓存"))
                 .setView(box)
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .create();
 
         final Runnable[] refresh = new Runnable[1];
@@ -1130,19 +1137,19 @@ public class MainActivity extends Activity {
             }
 
             int quotaMb = AppSettings.cacheQuotaMb(this);
-            summary.setText(String.format(Locale.US, "已用 %.2f MiB%s · 仅 Wi‑Fi 下载：%s",
+            summary.setText(String.format(Locale.US, t("已用 %.2f MiB%s · 仅 Wi‑Fi 下载：%s"),
                     totalCached / 1048576.0,
-                    quotaMb > 0 ? String.format(Locale.US, " / 上限 %d MiB", quotaMb) : "（不限）",
-                    AppSettings.wifiOnly(this) ? "开" : "关"));
+                    quotaMb > 0 ? String.format(Locale.US, t(" / 上限 %d MiB"), quotaMb) : t("（不限）"),
+                    AppSettings.wifiOnly(this) ? t("开") : t("关")));
             mainHandler.postDelayed(refresh[0], 800);
         };
 
         bWifi.setOnClickListener(v -> {
             boolean next = !AppSettings.wifiOnly(this);
             AppSettings.setWifiOnly(this, next);
-            bWifi.setText(next ? "仅 Wi‑Fi：开" : "仅 Wi‑Fi：关");
+            bWifi.setText(next ? t("仅 Wi‑Fi：开") : t("仅 Wi‑Fi：关"));
             DiagLog.i("ui", "wifi-only downloads = " + next);
-            toast(next ? "已开启仅 Wi‑Fi 下载（移动网络下不下载模型）" : "已允许移动网络下载模型");
+            toast(next ? t("已开启仅 Wi‑Fi 下载（移动网络下不下载模型）") : t("已允许移动网络下载模型"));
             refresh[0].run();
         });
         bQuota.setOnClickListener(v -> showQuotaChooser(bQuota, refresh));
@@ -1161,7 +1168,7 @@ public class MainActivity extends Activity {
                                          java.util.List<File> cached, long totalCached,
                                          final Runnable[] refresh, final AlertDialog dialog) {
             if (states.isEmpty() && cached.isEmpty()) {
-                list.addView(rowText("尚未下载任何模型。首次录音或选择语言时会自动下载所需组件与语言包。"));
+                list.addView(rowText(t("尚未下载任何模型。首次录音或选择语言时会自动下载所需组件与语言包。")));
             }
             for (WebAssetServer.DlState st : states) {
                 if (st.status == WebAssetServer.DlState.DONE && !assetServer.isDownloading(st.name)) continue;
@@ -1178,23 +1185,23 @@ public class MainActivity extends Activity {
                 if (assetServer.isDownloading(st.name)) {
                     LinearLayout actions = new LinearLayout(this);
                     actions.setOrientation(LinearLayout.VERTICAL);
-                    Button pause = dialogButton(assetServer.isPaused(st.name) ? "继续" : "暂停");
+                    Button pause = dialogButton(assetServer.isPaused(st.name) ? t("继续") : t("暂停"));
                     pause.setTextSize(12f);
                     pause.setOnClickListener(v -> {
                         if (assetServer.isPaused(st.name)) {
-                            if (assetServer.resumeDownload(st.name)) toast("已继续下载：" + st.name);
-                            else toast("下载状态已变化，请重试");
+                            if (assetServer.resumeDownload(st.name)) toast(t("已继续下载：") + st.name);
+                            else toast(t("下载状态已变化，请重试"));
                         } else {
-                            if (assetServer.pauseDownload(st.name)) toast("已暂停下载：" + st.name);
-                            else toast("下载状态已变化，请重试");
+                            if (assetServer.pauseDownload(st.name)) toast(t("已暂停下载：") + st.name);
+                            else toast(t("下载状态已变化，请重试"));
                         }
                         refresh[0].run();
                     });
-                    Button cancel = dialogButton("取消");
+                    Button cancel = dialogButton(t("取消"));
                     cancel.setTextSize(12f);
                     cancel.setOnClickListener(v -> {
                         assetServer.cancelDownload(st.name);
-                        toast("已取消下载：" + st.name);
+                        toast(t("已取消下载：") + st.name);
                         refresh[0].run();
                     });
                     actions.addView(pause);
@@ -1204,7 +1211,7 @@ public class MainActivity extends Activity {
                 list.addView(item);
             }
             if (!cached.isEmpty()) {
-                list.addView(rowText("已缓存（点条目可删除）："));
+                list.addView(rowText(t("已缓存（点条目可删除）：")));
                 for (File f : cached) {
                     Button b = dialogButton(f.getName() + "   " + String.format(Locale.US, "%.2f MiB", f.length() / 1048576.0));
                     b.setTextSize(12f);
@@ -1230,44 +1237,44 @@ public class MainActivity extends Activity {
 
     private String quotaLabel() {
         int mb = AppSettings.cacheQuotaMb(this);
-        return mb > 0 ? mb + " MiB" : "不限";
+        return mb > 0 ? mb + " MiB" : t("不限");
     }
 
     private void showQuotaChooser(final Button bQuota, final Runnable[] refresh) {
         final int[] options = {0, 60, 150, 300, 600, 1200};
         String[] labels = new String[options.length];
         for (int i = 0; i < options.length; i++) {
-            labels[i] = options[i] == 0 ? "不限制（全部 38 个语言包约 1.26 GiB）"
-                    : String.format(Locale.US, "上限 %d MiB（超出后自动淘汰最久未用）", options[i]);
+            labels[i] = options[i] == 0 ? t("不限制（全部 38 个语言包约 1.26 GiB）")
+                    : String.format(Locale.US, t("上限 %d MiB（超出后自动淘汰最久未用）"), options[i]);
         }
         int checked = 0;
         int cur = AppSettings.cacheQuotaMb(this);
         for (int i = 0; i < options.length; i++) if (options[i] == cur) checked = i;
         new AlertDialog.Builder(this)
-                .setTitle("缓存容量上限")
+                .setTitle(t("缓存容量上限"))
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     AppSettings.setCacheQuotaMb(this, options[which]);
                     DiagLog.i("ui", "cache quota set to " + options[which] + " MiB");
-                    bQuota.setText("限额 " + quotaLabel());
-                    toast("已设置缓存上限：" + quotaLabel());
+                    bQuota.setText(t("限额 ") + quotaLabel());
+                    toast(t("已设置缓存上限：") + quotaLabel());
                     d.dismiss();
                     if (refresh != null && refresh[0] != null) refresh[0].run();
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
     private void confirmDeleteCached(final String name) {
         new AlertDialog.Builder(this)
-                .setTitle("删除缓存的模型？")
-                .setMessage(name + "\n\n删除后如需使用该语言/组件需重新下载。")
-                .setPositiveButton("删除", (d, w) -> {
+                .setTitle(t("删除缓存的模型？"))
+                .setMessage(name + t("\n\n删除后如需使用该语言/组件需重新下载。"))
+                .setPositiveButton(t("删除"), (d, w) -> {
                     long freed = assetServer.deleteCached(name);
                     DiagLog.i("ui", "deleted cached file " + name + ", freed=" + freed);
-                    toast(freed > 0 ? "已删除 " + name + "（释放 " + String.format(Locale.US, "%.2f", freed / 1048576.0) + " MiB）"
-                            : "未删除（可能在下载中）");
+                    toast(freed > 0 ? t("已删除 ") + name + t("（释放 ") + String.format(Locale.US, "%.2f", freed / 1048576.0) + t(" MiB）")
+                            : t("未删除（可能在下载中）"));
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -1282,28 +1289,28 @@ public class MainActivity extends Activity {
     /** v1.6.0: three-step first-run guide (network/models, microphone, usage/privacy). */
     private void showOnboardingStep(final int step) {
         final String[] titles = {
-                "欢迎使用 TinyASR 语音转写（1/3）",
-                "麦克风与权限（2/3）",
-                "开始使用与隐私（3/3）"
+                t("欢迎使用 TinyASR 语音转写（1/3）"),
+                t("麦克风与权限（2/3）"),
+                t("开始使用与隐私（3/3）")
         };
         final String[] messages = {
-                "① 准备模型：首次使用需要联网下载基础组件（约 6.2 MiB），首次录音/选择语言时按需下载语言包（30–38 MiB）。\n"
-                        + "• 确保网络可用，可用存储空间建议至少预留 100 MiB。\n"
-                        + "• “菜单 → 下载与缓存”可查看进度/暂停/继续/取消、设置仅 Wi‑Fi 下载与缓存限额。\n"
-                        + "• 已下载的模型之后可离线使用。",
-                "② 允许麦克风：点击“开始录音”时按系统提示允许麦克风权限；拒绝后可从“菜单 → 录制与后台设置”重新授权。\n"
-                        + "• 普通设备走系统 WebView 采集；若 WebView 无法启动音频（如部分鸿蒙 / 卓易通设备），会自动回退到原生 AudioRecord 采集。\n"
-                        + "• 首次使用前建议关闭占用麦克风的其他应用。",
-                "③ 开始使用：默认“自动检测语言（推荐）”，也可手动选择语言；说话后点“停止”，可复制转写或编辑 / 粘贴。\n"
-                        + "• 其他应用的音频/视频可“分享”到本应用自动转写；底部“时间轴”可导出字幕。\n"
-                        + "• 语音识别与转写全部在本机完成，音频与文字不上传；切到后台默认停止录音，可在“录制与后台设置”改为继续录音（通知栏可停止）。\n"
-                        + "• 版本更新、功能清单与隐私政策见“菜单 → 功能与更新 / 隐私政策”。"
+                t("① 准备模型：首次使用需要联网下载基础组件（约 6.2 MiB），首次录音/选择语言时按需下载语言包（30–38 MiB）。\n")
+                        + t("• 确保网络可用，可用存储空间建议至少预留 100 MiB。\n")
+                        + t("• “菜单 → 下载与缓存”可查看进度/暂停/继续/取消、设置仅 Wi‑Fi 下载与缓存限额。\n")
+                        + t("• 已下载的模型之后可离线使用。"),
+                t("② 允许麦克风：点击“开始录音”时按系统提示允许麦克风权限；拒绝后可从“菜单 → 录制与后台设置”重新授权。\n")
+                        + t("• 普通设备走系统 WebView 采集；若 WebView 无法启动音频（如部分鸿蒙 / 卓易通设备），会自动回退到原生 AudioRecord 采集。\n")
+                        + t("• 首次使用前建议关闭占用麦克风的其他应用。"),
+                t("③ 开始使用：默认“自动检测语言（推荐）”，也可手动选择语言；说话后点“停止”，可复制转写或编辑 / 粘贴。\n")
+                        + t("• 其他应用的音频/视频可“分享”到本应用自动转写；底部“时间轴”可导出字幕。\n")
+                        + t("• 语音识别与转写全部在本机完成，音频与文字不上传；切到后台默认停止录音，可在“录制与后台设置”改为继续录音（通知栏可停止）。\n")
+                        + t("• 版本更新、功能清单与隐私政策见“菜单 → 功能与更新 / 隐私政策”。")
         };
         final boolean last = step >= 2;
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(titles[Math.max(0, Math.min(2, step))])
                 .setMessage(messages[Math.max(0, Math.min(2, step))])
-                .setPositiveButton(last ? "完成" : "下一步", (d, w) -> {
+                .setPositiveButton(last ? t("完成") : t("下一步"), (d, w) -> {
                     if (last) {
                         AppSettings.setOnboardingDone(this);
                         DiagLog.i("ui", "onboarding finished");
@@ -1312,13 +1319,13 @@ public class MainActivity extends Activity {
                         showOnboardingStep(step + 1);
                     }
                 })
-                .setNegativeButton("跳过", (d, w) -> {
+                .setNegativeButton(t("跳过"), (d, w) -> {
                     AppSettings.setOnboardingDone(this);
                     DiagLog.i("ui", "onboarding skipped at step=" + (step + 1) + "/3");
                 })
                 .setCancelable(false);
         if (last) {
-            b.setNeutralButton("查看功能清单", (d, w) -> {
+            b.setNeutralButton(t("查看功能清单"), (d, w) -> {
                 AppSettings.setOnboardingDone(this);
                 DiagLog.i("ui", "onboarding finished -> feature list");
                 showFeatureListDialog();
@@ -1345,21 +1352,21 @@ public class MainActivity extends Activity {
         final boolean first = !AppSettings.onboardingDone(this);
         String shownDetail = trimmed.length() > 260 ? trimmed.substring(0, 260) + "…" : trimmed;
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle(first ? "首次准备未完成" : "模型/组件准备失败")
-                .setMessage("应用需要联网下载基础组件（约 6.2 MiB）和语言包（30–38 MiB）后才能离线使用。\n\n"
-                        + "错误信息：" + shownDetail + "\n\n"
-                        + "可以尝试：\n"
-                        + "• 确认 Wi‑Fi 或移动网络可用，然后点“重试”重新加载页面\n"
-                        + "• 若开启了“仅 Wi‑Fi 下载”，请连接 Wi‑Fi，或到“菜单 → 下载与缓存”关闭该限制\n"
-                        + "• 清理存储空间（建议预留 100 MiB 以上）\n"
-                        + "• 已下载的模型可离线使用；无网络时仍可查看诊断日志并反馈\n\n"
-                        + "“网络设置”打开系统网络/Wi‑Fi 设置；“离线说明”查看更多。")
-                .setPositiveButton("重试", (d, w) -> {
+                .setTitle(first ? t("首次准备未完成") : t("模型/组件准备失败"))
+                .setMessage(t("应用需要联网下载基础组件（约 6.2 MiB）和语言包（30–38 MiB）后才能离线使用。\n\n")
+                        + t("错误信息：") + shownDetail + "\n\n"
+                        + t("可以尝试：\n")
+                        + t("• 确认 Wi‑Fi 或移动网络可用，然后点“重试”重新加载页面\n")
+                        + t("• 若开启了“仅 Wi‑Fi 下载”，请连接 Wi‑Fi，或到“菜单 → 下载与缓存”关闭该限制\n")
+                        + t("• 清理存储空间（建议预留 100 MiB 以上）\n")
+                        + t("• 已下载的模型可离线使用；无网络时仍可查看诊断日志并反馈\n\n")
+                        + t("“网络设置”打开系统网络/Wi‑Fi 设置；“离线说明”查看更多。"))
+                .setPositiveButton(t("重试"), (d, w) -> {
                     lastPrepFailureKey = "";
                     retryPageLoad();
                 })
-                .setNeutralButton("网络设置", (d, w) -> openNetworkSettings())
-                .setNegativeButton("离线说明", (d, w) -> showOfflineGuideDialog());
+                .setNeutralButton(t("网络设置"), (d, w) -> openNetworkSettings())
+                .setNegativeButton(t("离线说明"), (d, w) -> showOfflineGuideDialog());
         prepFailureDialog = b.create();
         prepFailureDialog.setOnDismissListener(d -> {
             if (prepFailureDialog != null && prepFailureDialog == d) prepFailureDialog = null;
@@ -1370,13 +1377,13 @@ public class MainActivity extends Activity {
     private void retryPageLoad() {
         if (webView == null || isFinishing() || isDestroyed()) return;
         DiagLog.i("page", "retrying page load after preparation failure");
-        toast("正在重试加载…");
+        toast(t("正在重试加载…"));
         pageFinished = false;
         try {
             webView.loadUrl(WebAssetServer.START_URL);
         } catch (Throwable t) {
             DiagLog.w("page", "retry load failed: " + t);
-            toast("重试失败，请稍后再试");
+            toast(t("重试失败，请稍后再试"));
         }
     }
 
@@ -1388,30 +1395,30 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
             } catch (Throwable second) {
                 DiagLog.w("ui", "cannot open network settings: " + second);
-                toast("无法打开系统网络设置，请手动到系统设置中检查网络");
+                toast(t("无法打开系统网络设置，请手动到系统设置中检查网络"));
             }
         }
     }
 
     private void showOfflineGuideDialog() {
         new AlertDialog.Builder(this)
-                .setTitle("离线使用与网络说明")
-                .setMessage("【首次准备】\n"
-                        + "• 首次使用需要联网下载基础组件（约 6.2 MiB）和所选语言包（30–38 MiB）。\n"
-                        + "• 语言包只在需要时下载：自动检测到语种或手动选择语言后才会下载对应包。\n\n"
-                        + "【下载与存储】\n"
-                        + "• 下载前会检查可用空间：至少需要“模型大小 + 16 MiB”的安全余量，建议预留 100 MiB 以上。\n"
-                        + "• “菜单 → 下载与缓存”可查看进度、暂停/继续/取消，并设置仅 Wi‑Fi 下载与缓存上限。\n"
-                        + "• 若开启了“仅 Wi‑Fi 下载”，移动网络下不会下载模型。\n\n"
-                        + "【离线使用】\n"
-                        + "• 已下载的模型/组件可离线使用，重启应用后仍保留；无网络时无法下载新语言包或首次准备组件。\n"
-                        + "• 准备失败时，请切换网络后点“重试”；如仍失败，可在“菜单 → 诊断日志 → 保存”导出日志反馈。\n"
-                        + "• 隐私：语音识别与转写全部在本机完成，音频与转写文字不上传。")
-                .setPositiveButton("重试", (d, w) -> {
+                .setTitle(t("离线使用与网络说明"))
+                .setMessage(t("【首次准备】\n")
+                        + t("• 首次使用需要联网下载基础组件（约 6.2 MiB）和所选语言包（30–38 MiB）。\n")
+                        + t("• 语言包只在需要时下载：自动检测到语种或手动选择语言后才会下载对应包。\n\n")
+                        + t("【下载与存储】\n")
+                        + t("• 下载前会检查可用空间：至少需要“模型大小 + 16 MiB”的安全余量，建议预留 100 MiB 以上。\n")
+                        + t("• “菜单 → 下载与缓存”可查看进度、暂停/继续/取消，并设置仅 Wi‑Fi 下载与缓存上限。\n")
+                        + t("• 若开启了“仅 Wi‑Fi 下载”，移动网络下不会下载模型。\n\n")
+                        + t("【离线使用】\n")
+                        + t("• 已下载的模型/组件可离线使用，重启应用后仍保留；无网络时无法下载新语言包或首次准备组件。\n")
+                        + t("• 准备失败时，请切换网络后点“重试”；如仍失败，可在“菜单 → 诊断日志 → 保存”导出日志反馈。\n")
+                        + t("• 隐私：语音识别与转写全部在本机完成，音频与转写文字不上传。"))
+                .setPositiveButton(t("重试"), (d, w) -> {
                     lastPrepFailureKey = "";
                     retryPageLoad();
                 })
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
@@ -1420,39 +1427,39 @@ public class MainActivity extends Activity {
         long total = 0;
         StringBuilder sb = new StringBuilder();
         if (files.isEmpty()) {
-            sb.append("尚未下载任何模型或组件。\n\n")
-              .append("本应用安装包不内置模型：首次录音、选择语言或自动检测语种时，会按需下载需要的组件（VAD、语种识别、分段模型）和对应语言包，并缓存到应用私有目录，之后即可离线使用。\n\n")
-              .append("下载源：官方 Hugging Face 仓库（优先国内镜像 hf-mirror.com），失败时自动回退到其他官方源。");
+            sb.append(t("尚未下载任何模型或组件。\n\n"))
+              .append(t("本应用安装包不内置模型：首次录音、选择语言或自动检测语种时，会按需下载需要的组件（VAD、语种识别、分段模型）和对应语言包，并缓存到应用私有目录，之后即可离线使用。\n\n"))
+              .append(t("下载源：官方 Hugging Face 仓库（优先国内镜像 hf-mirror.com），失败时自动回退到其他官方源。"));
         } else {
             for (File f : files) {
                 total += f.length();
                 sb.append("• ").append(f.getName()).append("   ")
                   .append(String.format(Locale.US, "%.2f MiB", f.length() / 1048576.0)).append("\n");
             }
-            sb.append("\n合计：").append(String.format(Locale.US, "%.2f MiB", total / 1048576.0)).append("（").append(files.size()).append(" 个文件）\n\n")
-              .append("以上文件位于应用私有存储。清除后下次使用会重新自动下载；当前页面已加载到内存的模型不受影响。");
+            sb.append(t("\n合计：")).append(String.format(Locale.US, "%.2f MiB", total / 1048576.0)).append(t("（")).append(files.size()).append(t(" 个文件）\n\n"))
+              .append(t("以上文件位于应用私有存储。清除后下次使用会重新自动下载；当前页面已加载到内存的模型不受影响。"));
         }
         DiagLog.i("ui", "model cache dialog: files=" + files.size() + ", totalBytes=" + total);
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("模型缓存")
+                .setTitle(t("模型缓存"))
                 .setMessage(sb.toString())
-                .setNegativeButton("关闭", null);
+                .setNegativeButton(t("关闭"), null);
         if (!files.isEmpty()) {
-            b.setPositiveButton("清除全部", (d, w) -> confirmClearModels());
+            b.setPositiveButton(t("清除全部"), (d, w) -> confirmClearModels());
         }
         b.show();
     }
 
     private void confirmClearModels() {
         new AlertDialog.Builder(this)
-                .setTitle("清除已下载的模型？")
-                .setMessage("清除后，下次录音或切换语言时需要重新联网下载。")
-                .setPositiveButton("确定清除", (d, w) -> {
+                .setTitle(t("清除已下载的模型？"))
+                .setMessage(t("清除后，下次录音或切换语言时需要重新联网下载。"))
+                .setPositiveButton(t("确定清除"), (d, w) -> {
                     long freed = assetServer.clearCache();
                     DiagLog.i("ui", "model cache cleared; freedBytes=" + freed);
-                    toast("已清除模型缓存，释放 " + String.format(Locale.US, "%.2f", freed / 1048576.0) + " MiB");
+                    toast(t("已清除模型缓存，释放 ") + String.format(Locale.US, "%.2f", freed / 1048576.0) + " MiB");
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -1471,13 +1478,13 @@ public class MainActivity extends Activity {
     private void showRecordingsDialog() {
         final java.util.List<RecordingStore.Recording> list = recordings.list();
         DiagLog.i("rec", "recording library opened; files=" + list.size() + ", totalBytes=" + recordings.totalBytes());
-        String title = "录音文件" + (list.isEmpty() ? "" : "（" + list.size() + "）");
+        String title = t("录音文件") + (list.isEmpty() ? "" : t("（") + list.size() + t("）"));
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(title);
         if (list.isEmpty()) {
-            b.setMessage("还没有保存的录音。\n\n录音结束后点“保存本次录音”即可存为 WAV（" + recordings.dir().getAbsolutePath() + "）。\n"
-                    + "也可以在“录制与后台设置”里开启“录音结束后自动保存”。");
-            b.setPositiveButton("保存本次录音", (d, w) -> saveCurrentRecording());
-            b.setNegativeButton("关闭", null);
+            b.setMessage(t("还没有保存的录音。\n\n录音结束后点“保存本次录音”即可存为 WAV（") + recordings.dir().getAbsolutePath() + "）。\n"
+                    + t("也可以在“录制与后台设置”里开启“录音结束后自动保存”。"));
+            b.setPositiveButton(t("保存本次录音"), (d, w) -> saveCurrentRecording());
+            b.setNegativeButton(t("关闭"), null);
             b.show();
             return;
         }
@@ -1486,46 +1493,46 @@ public class MainActivity extends Activity {
             RecordingStore.Recording r = list.get(i);
             items[i] = r.displayName + "\n" + RecordingNaming.formatDuration(r.durationSec) + " · "
                     + r.sizeLabel() + (r.lang.isEmpty() ? "" : " · " + r.lang)
-                    + (r.hasTimeline ? " · 含转写/时间轴" : (r.hasTranscript ? " · 含转写" : ""))
-                    + (r.revisions.size() > 1 ? " · " + r.revisions.size() + " 个版本" : "");
+                    + (r.hasTimeline ? t(" · 含转写/时间轴") : (r.hasTranscript ? t(" · 含转写") : ""))
+                    + (r.revisions.size() > 1 ? " · " + r.revisions.size() + t(" 个版本") : "");
         }
         b.setItems(items, (d, which) -> showRecordingActions(list.get(which)));
-        b.setNeutralButton("保存本次录音", (d, w) -> saveCurrentRecording());
-        b.setPositiveButton("清理", (d, w) -> confirmPruneRecordings());
-        b.setNegativeButton("关闭", null);
+        b.setNeutralButton(t("保存本次录音"), (d, w) -> saveCurrentRecording());
+        b.setPositiveButton(t("清理"), (d, w) -> confirmPruneRecordings());
+        b.setNegativeButton(t("关闭"), null);
         b.show();
     }
 
     private void showRecordingActions(final RecordingStore.Recording r) {
         final ArrayList<String> list = new ArrayList<>();
-        list.add("播放 / 时间轴");
-        list.add("重新转写（WAV）");
-        if (!r.revisions.isEmpty()) list.add("转写版本（" + r.revisions.size() + "）");
-        list.add("分享录音（WAV）");
-        list.add("分享转写文本（.txt）");
-        if (r.hasTimeline) list.add("导出字幕（SRT / VTT）");
-        list.add("导出到“音乐/TinyASR”");
-        list.add("重命名");
-        list.add("删除");
+        list.add(t("播放 / 时间轴"));
+        list.add(t("重新转写（WAV）"));
+        if (!r.revisions.isEmpty()) list.add(t("转写版本（") + r.revisions.size() + t("）"));
+        list.add(t("分享录音（WAV）"));
+        list.add(t("分享转写文本（.txt）"));
+        if (r.hasTimeline) list.add(t("导出字幕（SRT / VTT）"));
+        list.add(t("导出到“音乐/TinyASR”"));
+        list.add(t("重命名"));
+        list.add(t("删除"));
         final String[] actions = list.toArray(new String[0]);
         new AlertDialog.Builder(this)
                 .setTitle(r.displayName)
                 .setItems(actions, (d, which) -> {
                     String a = actions[which];
-                    if ("播放 / 时间轴".equals(a)) playRecording(r);
-                    else if ("重新转写（WAV）".equals(a)) startRetranscription(r);
-                    else if (a.startsWith("转写版本（")) showRecordingRevisions(r);
-                    else if ("分享录音（WAV）".equals(a)) shareRecording(r, false);
-                    else if ("分享转写文本（.txt）".equals(a)) shareRecording(r, true);
-                    else if ("导出字幕（SRT / VTT）".equals(a)) {
+                    if (t("播放 / 时间轴").equals(a)) playRecording(r);
+                    else if (t("重新转写（WAV）").equals(a)) startRetranscription(r);
+                    else if (a.startsWith(t("转写版本（"))) showRecordingRevisions(r);
+                    else if (t("分享录音（WAV）").equals(a)) shareRecording(r, false);
+                    else if (t("分享转写文本（.txt）").equals(a)) shareRecording(r, true);
+                    else if (t("导出字幕（SRT / VTT）").equals(a)) {
                         if (r.hasTimeline) showRecordingSubtitleChooser(r);
-                        else toast("该录音没有时间轴数据（旧版本保存的录音不含此数据）");
+                        else toast(t("该录音没有时间轴数据（旧版本保存的录音不含此数据）"));
                     }
-                    else if ("导出到“音乐/TinyASR”".equals(a)) exportRecording(r);
-                    else if ("重命名".equals(a)) renameRecording(r);
-                    else if ("删除".equals(a)) confirmDeleteRecording(r);
+                    else if (t("导出到“音乐/TinyASR”").equals(a)) exportRecording(r);
+                    else if (t("重命名").equals(a)) renameRecording(r);
+                    else if (t("删除").equals(a)) confirmDeleteRecording(r);
                 })
-                .setNegativeButton("返回", (d, w) -> showRecordingsDialog())
+                .setNegativeButton(t("返回"), (d, w) -> showRecordingsDialog())
                 .show();
     }
 
@@ -1535,36 +1542,36 @@ public class MainActivity extends Activity {
     /** Confirms and starts re-transcribing a saved WAV with the page's current language/model settings. */
     private void startRetranscription(final RecordingStore.Recording r) {
         if (recordingActive || (nativeMic != null && nativeMic.isRunning())) {
-            toast("请先停止当前录音，再重新转写");
+            toast(t("请先停止当前录音，再重新转写"));
             return;
         }
         if (retranscribing) {
-            toast("正在重新转写，请稍候…");
+            toast(t("正在重新转写，请稍候…"));
             return;
         }
         if (r == null || r.wav == null || !r.wav.isFile()) {
-            toast("找不到该录音的 WAV 文件，无法重新转写");
+            toast(t("找不到该录音的 WAV 文件，无法重新转写"));
             return;
         }
         new AlertDialog.Builder(this)
-                .setTitle("重新转写该录音？")
-                .setMessage("将用当前页面的语言/模型设置，在本机重新识别这段 WAV。\n\n"
-                        + "当前页面上的转写结果会被替换；识别结果会作为新的转写版本保存，旧版本与音频保留。")
-                .setPositiveButton("开始重新转写", (d, w) -> beginRetranscription(r))
-                .setNegativeButton("取消", null)
+                .setTitle(t("重新转写该录音？"))
+                .setMessage(t("将用当前页面的语言/模型设置，在本机重新识别这段 WAV。\n\n")
+                        + t("当前页面上的转写结果会被替换；识别结果会作为新的转写版本保存，旧版本与音频保留。"))
+                .setPositiveButton(t("开始重新转写"), (d, w) -> beginRetranscription(r))
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
     private void beginRetranscription(final RecordingStore.Recording r) {
         if (retranscribing || isFinishing() || isDestroyed()) return;
         if (webView == null) {
-            toast("页面尚未就绪，请稍后重试");
+            toast(t("页面尚未就绪，请稍后重试"));
             return;
         }
         retranscribing = true;
         final AlertDialog progress = new AlertDialog.Builder(this)
-                .setTitle("正在重新转写")
-                .setMessage("正在本机重新识别该录音…\n完成后会添加为新的转写版本（保留旧版本与音频）。")
+                .setTitle(t("正在重新转写"))
+                .setMessage(t("正在本机重新识别该录音…\n完成后会添加为新的转写版本（保留旧版本与音频）。"))
                 .setCancelable(false)
                 .create();
         retranscriptionProgress = progress;
@@ -1573,7 +1580,7 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             retranscribing = false;
             retranscriptionProgress = null;
-            toast("无法显示进度窗口，请稍后重试");
+            toast(t("无法显示进度窗口，请稍后重试"));
             return;
         }
         final long startedAt = System.currentTimeMillis();
@@ -1597,7 +1604,7 @@ public class MainActivity extends Activity {
                 if (copyError != null) {
                     DiagLog.w("rec", "retranscription copy failed for " + r.wav.getName() + ": " + copyError);
                     finishRetranscription(progress);
-                    showRetranscriptionError("无法读取该录音的 WAV 文件：" + copyError + "\n旧版本未被修改。");
+                    showRetranscriptionError(t("无法读取该录音的 WAV 文件：") + copyError + t("\n旧版本未被修改。"));
                     return;
                 }
                 if (assetServer != null) assetServer.setSharedMime("audio/wav");
@@ -1621,7 +1628,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (System.currentTimeMillis() - startedAt > RETRANSCRIBE_TIMEOUT_MS) {
-            failRetranscription(r, progress, "重新转写超时（180 秒），请重试。\n旧版本未被修改。");
+            failRetranscription(r, progress, t("重新转写超时（180 秒），请重试。\n旧版本未被修改。"));
             return;
         }
         webView.evaluateJavascript(
@@ -1638,8 +1645,8 @@ public class MainActivity extends Activity {
                         handleRetranscriptionDone(r, progress, o);
                     } else if ("error".equals(state)) {
                         String err = o.optString("error", "");
-                        failRetranscription(r, progress, "识别失败：" + (err == null || err.trim().isEmpty() ? "未知错误" : err)
-                                + "\n旧版本未被修改。");
+                        failRetranscription(r, progress, t("识别失败：") + (err == null || err.trim().isEmpty() ? t("未知错误") : err)
+                                + t("\n旧版本未被修改。"));
                     } else {
                         mainHandler.postDelayed(() -> pollRetranscription(r, progress, startedAt), 300);
                     }
@@ -1678,7 +1685,7 @@ public class MainActivity extends Activity {
         if (!hasText && flat.length() == 0) {
             DiagLog.w("rec", "retranscription produced no text; file=" + r.wav.getName() + ", lang=" + lang);
             finishRetranscription(progress);
-            showRetranscriptionError("没有识别到文字（录音可能为静音，或模型未就绪）。\n旧版本未被修改。");
+            showRetranscriptionError(t("没有识别到文字（录音可能为静音，或模型未就绪）。\n旧版本未被修改。"));
             return;
         }
         String segmentsJson = flat.length() > 0 ? flat.toString() : null;
@@ -1686,12 +1693,12 @@ public class MainActivity extends Activity {
         boolean ok = recordings.addRevision(r, "retranscribe", lang, text, segmentsJson);
         if (!ok) {
             DiagLog.w("rec", "retranscription save failed; file=" + r.wav.getName());
-            showRetranscriptionError("识别完成，但保存转写版本失败，请查看诊断日志。\n旧版本未被修改。");
+            showRetranscriptionError(t("识别完成，但保存转写版本失败，请查看诊断日志。\n旧版本未被修改。"));
             return;
         }
         DiagLog.i("rec", "retranscription saved: file=" + r.wav.getName() + ", lang=" + lang
                 + ", chars=" + (text == null ? 0 : text.length()) + ", segments=" + flat.length());
-        toast("已添加转写版本（" + flat.length() + " 句 / " + (text == null ? 0 : text.length()) + " 字）");
+        toast(t("已添加转写版本（") + flat.length() + t(" 句 / ") + (text == null ? 0 : text.length()) + t(" 字）"));
         showRecordingsDialog();
     }
 
@@ -1712,16 +1719,16 @@ public class MainActivity extends Activity {
     private void showRetranscriptionError(String message) {
         if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this)
-                .setTitle("重新转写失败")
+                .setTitle(t("重新转写失败"))
                 .setMessage(message)
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
     /** Lists transcript revisions; tap a non-current one to make it current, or delete all old versions. */
     private void showRecordingRevisions(final RecordingStore.Recording r) {
         if (r.revisions.isEmpty()) {
-            toast("该录音还没有转写版本");
+            toast(t("该录音还没有转写版本"));
             return;
         }
         final java.util.List<RecordingStore.Revision> revs = r.revisions;
@@ -1732,54 +1739,54 @@ public class MainActivity extends Activity {
         for (int i = 0; i < revs.size(); i++) {
             RecordingStore.Revision rev = revs.get(i);
             StringBuilder sb = new StringBuilder();
-            sb.append(i == cur ? "● 当前 · " : "○ ");
+            sb.append(i == cur ? t("● 当前 · ") : "○ ");
             sb.append(fmt.format(new Date(rev.createdAt)));
-            sb.append(" · ").append("retranscribe".equals(rev.source) ? "重新转写" : "录音时转写");
+            sb.append(" · ").append("retranscribe".equals(rev.source) ? t("重新转写") : t("录音时转写"));
             if (!rev.lang.isEmpty()) sb.append(" · ").append(rev.lang);
-            sb.append(" · ").append(rev.charCount).append(" 字");
-            if (rev.segmentCount > 0) sb.append(" · ").append(rev.segmentCount).append(" 句");
+            sb.append(" · ").append(rev.charCount).append(t(" 字"));
+            if (rev.segmentCount > 0) sb.append(" · ").append(rev.segmentCount).append(t(" 句"));
             items[i] = sb.toString();
         }
-        if (more) items[revs.size()] = "删除旧版本（保留当前）";
+        if (more) items[revs.size()] = t("删除旧版本（保留当前）");
         new AlertDialog.Builder(this)
-                .setTitle("转写版本（" + revs.size() + "）· " + r.displayName)
+                .setTitle(t("转写版本（") + revs.size() + t("）· ") + r.displayName)
                 .setItems(items, (d, which) -> {
                     if (more && which == revs.size()) {
                         confirmDeleteOldRevisions(r);
                         return;
                     }
                     if (which == cur) {
-                        toast("已是当前版本");
+                        toast(t("已是当前版本"));
                         return;
                     }
                     if (recordings.setCurrentRevision(r, which)) {
                         DiagLog.i("rec", "revision switched via UI; file=" + r.wav.getName() + ", index=" + which + "/" + revs.size());
-                        toast("已切换到该版本");
+                        toast(t("已切换到该版本"));
                         showRecordingsDialog();
                     } else {
-                        toast("切换版本失败，请查看诊断日志");
+                        toast(t("切换版本失败，请查看诊断日志"));
                     }
                 })
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
     private void confirmDeleteOldRevisions(final RecordingStore.Recording r) {
         final int old = Math.max(0, r.revisions.size() - 1);
         new AlertDialog.Builder(this)
-                .setTitle("删除旧版本？")
-                .setMessage("将删除 " + old + " 个旧转写版本，仅保留当前版本。音频与其他录音不受影响。")
-                .setPositiveButton("删除", (d, w) -> {
+                .setTitle(t("删除旧版本？"))
+                .setMessage(t("将删除 ") + old + t(" 个旧转写版本，仅保留当前版本。音频与其他录音不受影响。"))
+                .setPositiveButton(t("删除"), (d, w) -> {
                     int removed = recordings.deleteOldRevisions(r);
                     if (removed >= 0) {
                         DiagLog.i("rec", "old revisions deleted via UI; file=" + r.wav.getName() + ", removed=" + removed);
-                        toast("已删除 " + removed + " 个旧版本，仅保留当前版本");
+                        toast(t("已删除 ") + removed + t(" 个旧版本，仅保留当前版本"));
                         showRecordingsDialog();
                     } else {
-                        toast("删除旧版本失败，请查看诊断日志");
+                        toast(t("删除旧版本失败，请查看诊断日志"));
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -1848,7 +1855,7 @@ public class MainActivity extends Activity {
 
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
-        playerToggle = dialogButton("暂停");
+        playerToggle = dialogButton(t("暂停"));
         playerToggle.setTextSize(14f);
         playerToggle.setPadding(dp(10), dp(8), dp(10), dp(8));
         playerToggle.setOnClickListener(v -> togglePlayer());
@@ -1858,7 +1865,7 @@ public class MainActivity extends Activity {
 
         if (segs.isEmpty()) {
             TextView hint = new TextView(this);
-            hint.setText("该录音没有保存时间轴（旧版本录音，或录音时没有转写文本）。仍可播放、暂停与拖动进度；有转写后保存的新录音会在此显示逐句时间轴。");
+            hint.setText(t("该录音没有保存时间轴（旧版本录音，或录音时没有转写文本）。仍可播放、暂停与拖动进度；有转写后保存的新录音会在此显示逐句时间轴。"));
             hint.setTextSize(13f);
             hint.setTextColor(getColor(R.color.muted));
             hint.setPadding(0, dp(10), 0, dp(6));
@@ -1866,7 +1873,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         } else {
             TextView hint = new TextView(this);
-            hint.setText("时间轴 · 共 " + segs.size() + " 句，点击句子从该处播放");
+            hint.setText(t("时间轴 · 共 ") + segs.size() + t(" 句，点击句子从该处播放"));
             hint.setTextSize(13f);
             hint.setTextColor(getColor(R.color.muted));
             hint.setPadding(0, dp(8), 0, dp(4));
@@ -1902,9 +1909,9 @@ public class MainActivity extends Activity {
         }
 
         playerDialog = new AlertDialog.Builder(this)
-                .setTitle("播放 · " + r.displayName)
+                .setTitle(t("播放 · ") + r.displayName)
                 .setView(root)
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .create();
         playerDialog.setOnDismissListener(d -> {
             DiagLog.i("rec", "player closed: " + r.wav.getName());
@@ -1925,14 +1932,14 @@ public class MainActivity extends Activity {
             mp.setDataSource(this, RecordingProvider.uriFor(this, r.wav));
             mp.setOnCompletionListener(m -> {
                 playerPlaying = false;
-                if (playerToggle != null) playerToggle.setText("重新播放");
+                if (playerToggle != null) playerToggle.setText(t("重新播放"));
                 updatePlayerPosition(playerDurationMs);
                 if (playerSeek != null) playerSeek.setProgress(playerDurationMs);
                 DiagLog.i("rec", "player completed: " + r.wav.getName());
             });
             mp.setOnErrorListener((m, what, extra) -> {
                 DiagLog.w("rec", "player error what=" + what + " extra=" + extra);
-                toast("内置播放器播放失败（" + what + "/" + extra + "）；可导出后用其他应用播放");
+                toast(t("内置播放器播放失败（") + what + "/" + extra + t("）；可导出后用其他应用播放"));
                 if (playerDialog != null) playerDialog.dismiss();
                 return true;
             });
@@ -1951,7 +1958,7 @@ public class MainActivity extends Activity {
                 try { mp.release(); } catch (Throwable ignored) { }
             }
             DiagLog.e("rec", "built-in player failed for " + r.wav.getName(), t);
-            toast("内置播放器不可用：" + t.getMessage() + "；可导出后用其他应用播放");
+            toast(t("内置播放器不可用：") + t.getMessage() + t("；可导出后用其他应用播放"));
             if (playerDialog != null) playerDialog.dismiss();
         }
     }
@@ -1976,11 +1983,11 @@ public class MainActivity extends Activity {
         try {
             player.start();
             playerPlaying = true;
-            if (playerToggle != null) playerToggle.setText("暂停");
+            if (playerToggle != null) playerToggle.setText(t("暂停"));
             DiagLog.i("rec", "player playing at " + player.getCurrentPosition() + " ms");
         } catch (Throwable t) {
             DiagLog.w("rec", "player start failed: " + t);
-            toast("无法播放：" + t.getMessage());
+            toast(t("无法播放：") + t.getMessage());
             return;
         }
         mainHandler.removeCallbacks(playerTick);
@@ -1991,7 +1998,7 @@ public class MainActivity extends Activity {
         if (player == null) return;
         try { if (player.isPlaying()) player.pause(); } catch (Throwable ignored) { }
         playerPlaying = false;
-        if (playerToggle != null) playerToggle.setText("播放");
+        if (playerToggle != null) playerToggle.setText(t("播放"));
         DiagLog.i("rec", "player paused at " + player.getCurrentPosition() + " ms");
     }
 
@@ -2006,7 +2013,7 @@ public class MainActivity extends Activity {
             if (!player.isPlaying()) {
                 player.start();
                 playerPlaying = true;
-                if (playerToggle != null) playerToggle.setText("暂停");
+                if (playerToggle != null) playerToggle.setText(t("暂停"));
                 mainHandler.removeCallbacks(playerTick);
                 mainHandler.post(playerTick);
             }
@@ -2099,20 +2106,20 @@ public class MainActivity extends Activity {
     private void shareRecording(RecordingStore.Recording r, boolean transcript) {
         try {
             if (transcript && recordings.transcriptFile(r) == null) {
-                toast("该录音没有保存转写文本");
+                toast(t("该录音没有保存转写文本"));
                 return;
             }
             Intent i = recordings.shareIntent(r, transcript);
-            startActivity(Intent.createChooser(i, transcript ? "分享转写文本" : "分享录音"));
+            startActivity(Intent.createChooser(i, transcript ? t("分享转写文本") : t("分享录音")));
             DiagLog.i("rec", "share recording " + r.wav.getName() + " transcript=" + transcript);
         } catch (Throwable t) {
             DiagLog.e("rec", "share failed", t);
-            toast("分享失败：" + t.getMessage());
+            toast(t("分享失败：") + t.getMessage());
         }
     }
 
     private void exportRecording(final RecordingStore.Recording r) {
-        toast("正在导出…");
+        toast(t("正在导出…"));
         ioExecutor.execute(() -> {
             final String msg = recordings.export(r);
             mainHandler.post(() -> {
@@ -2125,45 +2132,45 @@ public class MainActivity extends Activity {
         final EditText et = new EditText(this);
         et.setText(r.displayName);
         et.setSelection(et.getText().length());
-        et.setHint("录音名称");
+        et.setHint(t("录音名称"));
         new AlertDialog.Builder(this)
-                .setTitle("重命名录音")
+                .setTitle(t("重命名录音"))
                 .setView(et)
-                .setPositiveButton("保存", (d, w) -> {
+                .setPositiveButton(t("保存"), (d, w) -> {
                     String name = et.getText().toString();
                     if (recordings.rename(r, name)) {
-                        toast("已重命名");
+                        toast(t("已重命名"));
                         showRecordingsDialog();
                     } else {
-                        toast("名称不能为空");
+                        toast(t("名称不能为空"));
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
     private void confirmDeleteRecording(final RecordingStore.Recording r) {
         new AlertDialog.Builder(this)
-                .setTitle("删除录音？")
+                .setTitle(t("删除录音？"))
                 .setMessage(r.displayName + "\n" + RecordingNaming.formatDuration(r.durationSec) + " · " + r.sizeLabel()
-                        + "\n\n删除后不可恢复（转写文本若已保存也会一并删除）。")
-                .setPositiveButton("删除", (d, w) -> {
+                        + t("\n\n删除后不可恢复（转写文本若已保存也会一并删除）。"))
+                .setPositiveButton(t("删除"), (d, w) -> {
                     if (recordings.delete(r)) {
-                        toast("已删除");
+                        toast(t("已删除"));
                         showRecordingsDialog();
                     } else {
-                        toast("删除失败");
+                        toast(t("删除失败"));
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
     private void confirmPruneRecordings() {
         final int[] options = {10, 50, 200, 0};
-        String[] labels = {"只保留最近 10 条", "只保留最近 50 条", "只保留最近 200 条", "删除全部录音"};
+        String[] labels = {t("只保留最近 10 条"), t("只保留最近 50 条"), t("只保留最近 200 条"), t("删除全部录音")};
         new AlertDialog.Builder(this)
-                .setTitle("清理录音")
+                .setTitle(t("清理录音"))
                 .setItems(labels, (d, which) -> {
                     int removed;
                     if (options[which] == 0) {
@@ -2172,21 +2179,21 @@ public class MainActivity extends Activity {
                     } else {
                         removed = recordings.pruneTo(options[which]);
                     }
-                    toast("已删除 " + removed + " 条录音");
+                    toast(t("已删除 ") + removed + t(" 条录音"));
                     showRecordingsDialog();
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
     /** Asks the page for the in-memory recording and saves it as a WAV file (chunked transfer). */
     private void saveCurrentRecording() {
         if (savingRecording) {
-            toast("正在保存，请稍候…");
+            toast(t("正在保存，请稍候…"));
             return;
         }
         savingRecording = true;
-        toast("正在保存录音…");
+        toast(t("正在保存录音…"));
         webView.evaluateJavascript("(window.__tinyasrRecordingMeta ? window.__tinyasrRecordingMeta() : '')", metaJson -> {
             final WavInfo info = new WavInfo();
             try {
@@ -2198,7 +2205,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) { }
             if (info.samples <= 0) {
                 savingRecording = false;
-                toast("当前没有可保存的录音（请先录音）");
+                toast(t("当前没有可保存的录音（请先录音）"));
                 return;
             }
             webView.evaluateJavascript("(window.__tinyasrStartWavPrep ? window.__tinyasrStartWavPrep() : 'unsupported')", r -> {
@@ -2212,7 +2219,7 @@ public class MainActivity extends Activity {
     private void pollWavReady(final WavInfo info, final int attempt) {
         if (attempt > 120) { // ~18 s
             savingRecording = false;
-            toast("准备录音文件超时，请重试");
+            toast(t("准备录音文件超时，请重试"));
             DiagLog.w("rec", "wav prep timed out");
             return;
         }
@@ -2228,7 +2235,7 @@ public class MainActivity extends Activity {
                 pullWavChunks(info, size);
             } else if ("error".equals(state) || "empty".equals(state) || "unsupported".equals(state)) {
                 savingRecording = false;
-                toast("无法读取录音数据（" + state + "）");
+                toast(t("无法读取录音数据（") + state + t("）"));
                 DiagLog.w("rec", "wav prep state=" + state);
             } else {
                 mainHandler.postDelayed(() -> pollWavReady(info, attempt + 1), 150);
@@ -2286,7 +2293,7 @@ public class MainActivity extends Activity {
                 savingRecording = false;
                 webView.evaluateJavascript("(window.__tinyasrClearWav ? window.__tinyasrClearWav() : '')", null);
                 if (err != null) {
-                    toast("保存录音失败：" + err);
+                    toast(t("保存录音失败：") + err);
                     return;
                 }
                 recordings.writeMeta(target, RecordingNaming.buildFileName(System.currentTimeMillis(), info.lang, info.seconds)
@@ -2297,7 +2304,7 @@ public class MainActivity extends Activity {
                     if (keep > 0) recordings.pruneTo(keep);
                 }
                 DiagLog.i("rec", "recording saved: " + target.getName() + " (" + target.length() + " bytes)");
-                toast("已保存录音：" + RecordingNaming.formatSize(target.length()));
+                toast(t("已保存录音：") + RecordingNaming.formatSize(target.length()));
                 showRecordingsDialog();
             });
         });
@@ -2413,18 +2420,18 @@ public class MainActivity extends Activity {
             final int total = count;
             DiagLog.i("timeline", "timeline menu; paragraphs=" + paras.size() + ", segments=" + total);
             if (total == 0) {
-                toast("还没有可导出的转写时间轴，请先录音或选择音频转写");
+                toast(t("还没有可导出的转写时间轴，请先录音或选择音频转写"));
                 return;
             }
             final java.util.List<SubtitleFormatter.Segment> current = paras.get(paras.size() - 1);
-            String title = "转写时间轴 · " + total + " 句" + (paras.size() > 1 ? " / " + paras.size() + " 个片段" : "");
+            String title = t("转写时间轴 · ") + total + t(" 句") + (paras.size() > 1 ? " / " + paras.size() + t(" 个片段") : "");
             final String[] items = {
-                    "复制带时间轴文本（全部片段）",
-                    "导出 SRT 字幕（当前片段，" + current.size() + " 句）",
-                    "导出 VTT 字幕（当前片段，" + current.size() + " 句）",
-                    "分享字幕…（SRT / VTT 文本或文件）",
-                    "导出全部片段字幕 ZIP（" + paras.size() + " 个片段）",
-                    "导出合并字幕 SRT（按片段顺序累加）"
+                    t("复制带时间轴文本（全部片段）"),
+                    t("导出 SRT 字幕（当前片段，") + current.size() + t(" 句）"),
+                    t("导出 VTT 字幕（当前片段，") + current.size() + t(" 句）"),
+                    t("分享字幕…（SRT / VTT 文本或文件）"),
+                    t("导出全部片段字幕 ZIP（") + paras.size() + t(" 个片段）"),
+                    t("导出合并字幕 SRT（按片段顺序累加）")
             };
             new AlertDialog.Builder(this)
                     .setTitle(title)
@@ -2438,10 +2445,10 @@ public class MainActivity extends Activity {
                                 sb.append(s);
                             }
                             if (sb.length() == 0) {
-                                toast("没有可复制的时间轴文本");
+                                toast(t("没有可复制的时间轴文本"));
                                 return;
                             }
-                            copyToClipboard(sb.toString(), "带时间轴文本");
+                            copyToClipboard(sb.toString(), t("带时间轴文本"));
                             DiagLog.i("timeline", "copied timed text; paragraphs=" + paras.size() + ", segments=" + total);
                         } else if (which == 1 || which == 2) {
                             exportSubtitle(current, which == 2, null);
@@ -2453,7 +2460,7 @@ public class MainActivity extends Activity {
                             exportMergedSrt(paras);
                         }
                     })
-                    .setNegativeButton("关闭", null)
+                    .setNegativeButton(t("关闭"), null)
                     .show();
         });
     }
@@ -2462,25 +2469,25 @@ public class MainActivity extends Activity {
     private void showRecordingSubtitleChooser(final RecordingStore.Recording r) {
         final java.util.List<SubtitleFormatter.Segment> segs = parseSegments(parseJsonArray(r.segmentsJson));
         if (segs.isEmpty()) {
-            toast("该录音没有可用的时间轴数据（旧版本保存的录音无此数据）");
+            toast(t("该录音没有可用的时间轴数据（旧版本保存的录音无此数据）"));
             return;
         }
         final String[] items = {
-                "复制带时间轴文本",
-                "导出 SRT 字幕（" + segs.size() + " 句）",
-                "导出 VTT 字幕（" + segs.size() + " 句）",
-                "分享字幕…（SRT / VTT 文本或文件）"
+                t("复制带时间轴文本"),
+                t("导出 SRT 字幕（") + segs.size() + t(" 句）"),
+                t("导出 VTT 字幕（") + segs.size() + t(" 句）"),
+                t("分享字幕…（SRT / VTT 文本或文件）")
         };
         new AlertDialog.Builder(this)
-                .setTitle("字幕 · " + r.displayName)
+                .setTitle(t("字幕 · ") + r.displayName)
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
                         String s = SubtitleFormatter.taggedText(segs);
                         if (s.isEmpty()) {
-                            toast("没有可复制的时间轴文本");
+                            toast(t("没有可复制的时间轴文本"));
                             return;
                         }
-                        copyToClipboard(s, "带时间轴文本");
+                        copyToClipboard(s, t("带时间轴文本"));
                         DiagLog.i("timeline", "copied recording timed text; file=" + r.wav.getName()
                                 + ", segments=" + segs.size());
                     } else if (which == 1 || which == 2) {
@@ -2489,27 +2496,27 @@ public class MainActivity extends Activity {
                         showSubtitleShareChooser(segs, r.displayName);
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
     /** v1.5.0: choose text or file (.srt/.vtt) sharing for the current subtitle segment list. */
     private void showSubtitleShareChooser(final java.util.List<SubtitleFormatter.Segment> segs, final String baseName) {
         final String[] items = {
-                "分享 SRT 字幕文本",
-                "分享 VTT 字幕文本",
-                "分享 SRT 字幕文件（.srt）",
-                "分享 VTT 字幕文件（.vtt）"
+                t("分享 SRT 字幕文本"),
+                t("分享 VTT 字幕文本"),
+                t("分享 SRT 字幕文件（.srt）"),
+                t("分享 VTT 字幕文件（.vtt）")
         };
         new AlertDialog.Builder(this)
-                .setTitle("分享字幕" + (baseName == null ? "" : " · " + baseName))
+                .setTitle(t("分享字幕") + (baseName == null ? "" : " · " + baseName))
                 .setItems(items, (d, which) -> {
                     if (which == 0) shareSubtitleText(segs, false, baseName);
                     else if (which == 1) shareSubtitleText(segs, true, baseName);
                     else if (which == 2) shareSubtitleFile(segs, false, baseName);
                     else shareSubtitleFile(segs, true, baseName);
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -2517,7 +2524,7 @@ public class MainActivity extends Activity {
     private void shareSubtitleFile(final java.util.List<SubtitleFormatter.Segment> segments, final boolean vtt, final String baseName) {
         final String content = vtt ? SubtitleFormatter.toVtt(segments) : SubtitleFormatter.toSrt(segments);
         if (content.isEmpty()) {
-            toast("没有可分享的字幕内容");
+            toast(t("没有可分享的字幕内容"));
             return;
         }
         final String name = subtitleFileName(baseName, vtt ? ".vtt" : ".srt");
@@ -2534,7 +2541,7 @@ public class MainActivity extends Activity {
             i.setClipData(ClipData.newRawUri(name, uri));
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try {
-                startActivity(Intent.createChooser(i, vtt ? "分享 VTT 字幕文件" : "分享 SRT 字幕文件"));
+                startActivity(Intent.createChooser(i, vtt ? t("分享 VTT 字幕文件") : t("分享 SRT 字幕文件")));
             } catch (ActivityNotFoundException noApp) {
                 DiagLog.w("timeline", "no app accepts subtitle file share (" + name + "); falling back to text");
                 shareSubtitleText(segments, vtt, baseName);
@@ -2544,7 +2551,7 @@ public class MainActivity extends Activity {
                     + " bytes, cues=" + segments.size() + ") path=" + file.getAbsolutePath());
         } catch (Throwable t) {
             DiagLog.e("timeline", "share subtitle file failed", t);
-            toast("分享字幕文件失败：" + t.getMessage());
+            toast(t("分享字幕文件失败：") + t.getMessage());
         }
     }
 
@@ -2555,11 +2562,11 @@ public class MainActivity extends Activity {
             if (p != null && !p.isEmpty()) parts++;
         }
         if (parts == 0) {
-            toast("没有可导出的字幕内容");
+            toast(t("没有可导出的字幕内容"));
             return;
         }
         final String name = "tinyasr-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + "-subtitles.zip";
-        toast("正在导出全部片段字幕…");
+        toast(t("正在导出全部片段字幕…"));
         ioExecutor.execute(() -> {
             String msg;
             try {
@@ -2576,20 +2583,20 @@ public class MainActivity extends Activity {
                     cues += p.size();
                 }
                 StringBuilder readme = new StringBuilder();
-                readme.append("TinyASR 全部片段字幕包\n\n");
-                readme.append("片段数：").append(idx).append("；字幕条目（句）：").append(cues).append("\n");
-                readme.append("每个非空片段提供 part-NN.srt 与 part-NN.vtt（UTF-8）。\n");
-                readme.append("每个片段的时间从 00:00 开始，与各自的音频对应（未做跨片段合并）。\n");
-                readme.append("如需把多个片段按顺序拼成一条时间轴，请使用应用内“导出合并字幕 SRT”（片段间隔 500 ms）。\n");
+                readme.append(t("TinyASR 全部片段字幕包\n\n"));
+                readme.append(t("片段数：")).append(idx).append(t("；字幕条目（句）：")).append(cues).append("\n");
+                readme.append(t("每个非空片段提供 part-NN.srt 与 part-NN.vtt（UTF-8）。\n"));
+                readme.append(t("每个片段的时间从 00:00 开始，与各自的音频对应（未做跨片段合并）。\n"));
+                readme.append(t("如需把多个片段按顺序拼成一条时间轴，请使用应用内“导出合并字幕 SRT”（片段间隔 500 ms）。\n"));
                 putZipEntry(zos, "README.txt", readme.toString());
                 zos.close();
                 byte[] data = bos.toByteArray();
-                msg = writePublicBytes(name, "application/zip", data, "字幕包");
-                DiagLog.i("timeline", "subtitle zip " + (msg.startsWith("已导出") ? "ok" : "failed") + ": " + name
+                msg = writePublicBytes(name, "application/zip", data, t("字幕包"));
+                DiagLog.i("timeline", "subtitle zip " + (msg.startsWith(t("已导出")) ? "ok" : "failed") + ": " + name
                         + " (" + data.length + " bytes, paragraphs=" + idx + ", cues=" + cues + ") -> " + msg);
             } catch (Throwable t) {
                 DiagLog.e("timeline", "subtitle zip export failed", t);
-                msg = "导出字幕包失败：" + t.getMessage();
+                msg = t("导出字幕包失败：") + t.getMessage();
             }
             final String outMsg = msg;
             mainHandler.post(() -> {
@@ -2609,14 +2616,14 @@ public class MainActivity extends Activity {
         final java.util.List<SubtitleFormatter.Segment> merged = SubtitleFormatter.mergeWithOffsets(paras, 500);
         final String content = SubtitleFormatter.toSrt(merged);
         if (content.isEmpty()) {
-            toast("没有可合并的字幕内容");
+            toast(t("没有可合并的字幕内容"));
             return;
         }
         final String name = "tinyasr-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + "-merged.srt";
-        toast("正在导出合并字幕…");
+        toast(t("正在导出合并字幕…"));
         ioExecutor.execute(() -> {
             final String msg = writePublicText(name, "application/x-subrip", content);
-            DiagLog.i("timeline", "merged subtitle " + (msg.startsWith("已导出") ? "ok" : "failed") + ": " + name
+            DiagLog.i("timeline", "merged subtitle " + (msg.startsWith(t("已导出")) ? "ok" : "failed") + ": " + name
                     + " (" + content.getBytes(StandardCharsets.UTF_8).length + " bytes, cues=" + merged.size()
                     + ", paragraphs=" + paras.size() + ") -> " + msg);
             mainHandler.post(() -> {
@@ -2641,15 +2648,15 @@ public class MainActivity extends Activity {
     private void exportSubtitle(final java.util.List<SubtitleFormatter.Segment> segments, final boolean vtt, final String baseName) {
         final String content = vtt ? SubtitleFormatter.toVtt(segments) : SubtitleFormatter.toSrt(segments);
         if (content.isEmpty()) {
-            toast("没有可导出的字幕内容");
+            toast(t("没有可导出的字幕内容"));
             return;
         }
         final String mime = vtt ? "text/vtt" : "application/x-subrip";
         final String name = subtitleFileName(baseName, vtt ? ".vtt" : ".srt");
-        toast("正在导出字幕…");
+        toast(t("正在导出字幕…"));
         ioExecutor.execute(() -> {
             final String msg = writePublicText(name, mime, content);
-            DiagLog.i("timeline", "subtitle export " + (msg.startsWith("已导出") ? "ok" : "failed") + ": " + name
+            DiagLog.i("timeline", "subtitle export " + (msg.startsWith(t("已导出")) ? "ok" : "failed") + ": " + name
                     + " (" + content.getBytes(StandardCharsets.UTF_8).length + " bytes, cues=" + segments.size() + ") -> " + msg);
             mainHandler.post(() -> {
                 if (!isFinishing() && !isDestroyed()) toast(msg);
@@ -2668,7 +2675,7 @@ public class MainActivity extends Activity {
     private void shareSubtitleText(final java.util.List<SubtitleFormatter.Segment> segments, final boolean vtt, final String baseName) {
         final String content = vtt ? SubtitleFormatter.toVtt(segments) : SubtitleFormatter.toSrt(segments);
         if (content.isEmpty()) {
-            toast("没有可分享的字幕内容");
+            toast(t("没有可分享的字幕内容"));
             return;
         }
         final String name = subtitleFileName(baseName, vtt ? ".vtt" : ".srt");
@@ -2677,18 +2684,18 @@ public class MainActivity extends Activity {
             i.setType("text/plain");
             i.putExtra(Intent.EXTRA_SUBJECT, name);
             i.putExtra(Intent.EXTRA_TEXT, content);
-            startActivity(Intent.createChooser(i, vtt ? "分享 VTT 字幕文本" : "分享 SRT 字幕文本"));
+            startActivity(Intent.createChooser(i, vtt ? t("分享 VTT 字幕文本") : t("分享 SRT 字幕文本")));
             DiagLog.i("timeline", "shared subtitle text: " + name + " ("
                     + content.getBytes(StandardCharsets.UTF_8).length + " bytes, cues=" + segments.size() + ")");
         } catch (Throwable t) {
             DiagLog.e("timeline", "share subtitle failed", t);
-            toast("分享字幕失败：" + t.getMessage());
+            toast(t("分享字幕失败：") + t.getMessage());
         }
     }
 
     /** Writes text to public Download/TinyASR (MediaStore on API 29+) or the app-specific external Downloads dir. */
     private String writePublicText(String name, String mime, String text) {
-        return writePublicBytes(name, mime, text.getBytes(StandardCharsets.UTF_8), "字幕");
+        return writePublicBytes(name, mime, text.getBytes(StandardCharsets.UTF_8), t("字幕"));
     }
 
     /**
@@ -2708,7 +2715,7 @@ public class MainActivity extends Activity {
                     if (os == null) throw new IOException("openOutputStream returned null");
                     os.write(data);
                 }
-                return "已导出" + label + "：下载/TinyASR/" + name;
+                return t("已导出") + label + t("：下载/TinyASR/") + name;
             } catch (Throwable t) {
                 DiagLog.w("timeline", "MediaStore subtitle export failed: " + t);
             }
@@ -2725,10 +2732,10 @@ public class MainActivity extends Activity {
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
                 out.write(data);
             }
-            return "已导出" + label + "：" + f.getAbsolutePath();
+            return t("已导出") + label + t("：") + f.getAbsolutePath();
         } catch (Throwable t) {
             DiagLog.e("timeline", "subtitle export failed", t);
-            return "导出" + label + "失败：" + t.getMessage();
+            return t("导出") + label + t("失败：") + t.getMessage();
         }
     }
 
@@ -2807,18 +2814,19 @@ public class MainActivity extends Activity {
     private void showMenuDialog() {
         final boolean ctxSet = AppSettings.hasRecognitionContext(this);
         final String[] items = {
-                "功能与更新（版本说明 / 功能清单）",
-                "下载与缓存（进度 / 取消 / 删除 / 限额）",
-                "录音文件（保存 / 播放 / 分享 / 导出 / 删除）",
-                "转写时间轴（复制带时间 / 导出 SRT、VTT）",
-                "录制与后台设置",
-                "识别上下文（热词 / 术语）" + (ctxSet ? " · 已设置" : ""),
-                "诊断日志（查看 / 保存 / 复制）",
-                "开源许可与声明",
-                "隐私政策"
+                t("功能与更新（版本说明 / 功能清单）"),
+                t("下载与缓存（进度 / 取消 / 删除 / 限额）"),
+                t("录音文件（保存 / 播放 / 分享 / 导出 / 删除）"),
+                t("转写时间轴（复制带时间 / 导出 SRT、VTT）"),
+                t("录制与后台设置"),
+                t("识别上下文（热词 / 术语）") + (ctxSet ? t(" · 已设置") : ""),
+                t("诊断日志（查看 / 下载 / 复制）"),
+                t("开源许可与声明"),
+                t("隐私政策"),
+                t("界面语言（跟随系统 / 简体中文 / English）")
         };
         new AlertDialog.Builder(this)
-                .setTitle("菜单 · " + getAppVersionName())
+                .setTitle(t("菜单 · ") + getAppVersionName())
                 .setItems(items, (d, which) -> {
                     switch (which) {
                         case 0: showFeatureAndUpdateDialog(); break;
@@ -2829,11 +2837,66 @@ public class MainActivity extends Activity {
                         case 5: showRecognitionContextDialog(); break;
                         case 6: showLogsDialog(); break;
                         case 7: showLicenseChooser(); break;
-                        case 8: showTextAssetDialog("隐私政策", "licenses/PRIVACY.md"); break;
+                        case 8: showTextAssetDialog(t("隐私政策"), "licenses/PRIVACY.md"); break;
+                        case 9: showLanguageDialog(); break;
                         default: break;
                     }
                 })
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
+                .show();
+    }
+
+    /**
+     * v1.6.1: interface language. "Follow system" detects the system language (Chinese -> zh,
+     * any other language -> English); a manual choice overrides it until changed again.
+     */
+    private void showLanguageDialog() {
+        final String[] values = {UiLocale.AUTO, UiLocale.ZH, UiLocale.EN};
+        final String[] labels = {
+                t("跟随系统"),
+                t("简体中文"),
+                "English"
+        };
+        String pref = AppSettings.uiLanguage(this);
+        int checked = 0;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(pref)) { checked = i; break; }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(t("界面语言"))
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    applyUiLanguage(values[which]);
+                })
+                .setNegativeButton(t("取消"), null)
+                .show();
+    }
+
+    private void applyUiLanguage(final String value) {
+        if (value.equals(AppSettings.uiLanguage(this))) return;
+        if (recordingActive) {
+            Toast.makeText(this, t("请先停止录音再切换界面语言"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (retranscribing) {
+            Toast.makeText(this, t("正在重新转写，请稍后切换界面语言"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (assetServer != null && assetServer.hasActiveDownloads()) {
+            Toast.makeText(this, t("请等待模型下载完成后再切换界面语言"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(t("切换界面语言？"))
+                .setMessage(t("切换后将重新加载界面，当前页面未保存的转写结果会丢失。"))
+                .setPositiveButton(t("确认切换"), (d, which) -> {
+                    AppSettings.setUiLanguage(this, value);
+                    String lang = UiText.resolve(value, UiLocale.systemLanguage(this));
+                    UiText.setLanguage(lang);
+                    DiagLog.i("ui", "interface language changed to " + lang + " (pref=" + value + ")");
+                    recreate();
+                })
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -2848,34 +2911,34 @@ public class MainActivity extends Activity {
         root.setPadding(pad, dp(8), pad, dp(4));
 
         TextView hint = new TextView(this);
-        hint.setText("识别上下文仅在本机参与识别，不会上传。\n"
-                + "• 关键词/人名/术语：优先级最高，可用空格或换行分隔\n"
-                + "• 补充说明：主题、背景、专有表达等\n"
-                + "• 相关文本：标题、字幕、常用句子等\n"
-                + "保存后对下一次录音、语言切换后的重放以及文件转写/重新转写生效；空内容即不启用偏置。");
+        hint.setText(t("识别上下文仅在本机参与识别，不会上传。\n")
+                + t("• 关键词/人名/术语：优先级最高，可用空格或换行分隔\n")
+                + t("• 补充说明：主题、背景、专有表达等\n")
+                + t("• 相关文本：标题、字幕、常用句子等\n")
+                + t("保存后对下一次录音、语言切换后的重放以及文件转写/重新转写生效；空内容即不启用偏置。"));
         hint.setTextSize(13f);
         hint.setTextColor(getColor(R.color.muted));
         root.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final EditText titleEt = addContextField(root, "关键词 / 人名 / 术语（最高优先级）",
-                "例如：TinyASR、专有名词、联系人名", AppSettings.contextTitle(this), AppSettings.CTX_TITLE_MAX, 2);
-        final EditText descEt = addContextField(root, "补充说明",
-                "例如：主题、背景、说话人身份", AppSettings.contextDescription(this), AppSettings.CTX_DESCRIPTION_MAX, 2);
-        final EditText capEt = addContextField(root, "相关文本",
-                "例如：标题、字幕、常用句子", AppSettings.contextCaption(this), AppSettings.CTX_CAPTION_MAX, 3);
-        final EditText scoreEt = addContextField(root, "偏置强度（0.5–3.0，默认 1.5）",
-                "默认 1.5", String.valueOf(AppSettings.contextScore(this)), 4, 1);
+        final EditText titleEt = addContextField(root, t("关键词 / 人名 / 术语（最高优先级）"),
+                t("例如：TinyASR、专有名词、联系人名"), AppSettings.contextTitle(this), AppSettings.CTX_TITLE_MAX, 2);
+        final EditText descEt = addContextField(root, t("补充说明"),
+                t("例如：主题、背景、说话人身份"), AppSettings.contextDescription(this), AppSettings.CTX_DESCRIPTION_MAX, 2);
+        final EditText capEt = addContextField(root, t("相关文本"),
+                t("例如：标题、字幕、常用句子"), AppSettings.contextCaption(this), AppSettings.CTX_CAPTION_MAX, 3);
+        final EditText scoreEt = addContextField(root, t("偏置强度（0.5–3.0，默认 1.5）"),
+                t("默认 1.5"), String.valueOf(AppSettings.contextScore(this)), 4, 1);
         scoreEt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         scoreEt.setSingleLine(true);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(root);
         final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("识别上下文（热词 / 术语）")
+                .setTitle(t("识别上下文（热词 / 术语）"))
                 .setView(sv)
-                .setPositiveButton("保存", null)
-                .setNeutralButton("清空已保存", null)
-                .setNegativeButton("取消", null)
+                .setPositiveButton(t("保存"), null)
+                .setNeutralButton(t("清空已保存"), null)
+                .setNegativeButton(t("取消"), null)
                 .create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -2886,7 +2949,7 @@ public class MainActivity extends Activity {
                 score = -1f;
             }
             if (!(score >= AppSettings.CTX_SCORE_MIN) || score > AppSettings.CTX_SCORE_MAX) {
-                toast("偏置强度请输入 0.5–3.0 之间的数字");
+                toast(t("偏置强度请输入 0.5–3.0 之间的数字"));
                 scoreEt.requestFocus();
                 return;
             }
@@ -2897,14 +2960,14 @@ public class MainActivity extends Activity {
                     + ", captionChars=" + AppSettings.contextCaption(this).length()
                     + ", score=" + AppSettings.contextScore(this));
             toast(AppSettings.hasRecognitionContext(this)
-                    ? "已保存识别上下文（仅本机生效，下次识别起生效）"
-                    : "已清空识别上下文（不启用偏置）");
+                    ? t("已保存识别上下文（仅本机生效，下次识别起生效）")
+                    : t("已清空识别上下文（不启用偏置）"));
             dialog.dismiss();
         });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             AppSettings.clearRecognitionContext(this);
             DiagLog.i("ctx", "recognition context cleared");
-            toast("已清空识别上下文");
+            toast(t("已清空识别上下文"));
             dialog.dismiss();
         });
     }
@@ -2937,100 +3000,100 @@ public class MainActivity extends Activity {
     private void showFeatureAndUpdateDialog() {
         DiagLog.i("ui", "feature & update dialog opened");
         final String[] items = {
-                "版本更新信息（CHANGELOG：各版本新增/修复）",
-                "功能清单（本应用能做什么）",
-                "后台录音说明（切后台暂停还是继续）"
+                t("版本更新信息（CHANGELOG：各版本新增/修复）"),
+                t("功能清单（本应用能做什么）"),
+                t("后台录音说明（切后台暂停还是继续）")
         };
         new AlertDialog.Builder(this)
-                .setTitle("功能与更新 · " + getAppVersionName())
+                .setTitle(t("功能与更新 · ") + getAppVersionName())
                 .setItems(items, (d, which) -> {
                     if (which == 0) showChangelogDialog();
                     else if (which == 1) showFeatureListDialog();
                     else showBackgroundBehaviorDocDialog();
                 })
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
     private void showFeatureListDialog() {
-        String features = "当前版本 " + getAppVersionName() + " 提供：\n\n"
-                + "【语音转写】\n"
-                + "• 实时录音转写：流式出字，停止后完整上下文二次解码\n"
-                + "• 自动检测语言：说话过程中识别语种并自动切换/下载对应语言包\n"
-                + "• 手动选择语言：37 个可选语言包（覆盖 75 种语言及变体）\n"
-                + "• 音频/视频文件转写：系统文件选择器导入，本机解码转写\n"
-                + "• 分享导入：其他应用“分享”音频/视频到本应用即自动转写\n"
-                + "• 识别上下文（v1.5.1）：可填关键词/人名/术语、补充说明、相关文本与偏置强度（0.5–3.0）；仅在本机参与识别，不上传；空内容不启用偏置\n"
-                + "• 保存后对下一次录音、语言切换后的重放以及文件转写/重新转写生效\n\n"
-                + "【结果使用】\n"
-                + "• 一键复制转写（含段落，Android 13+ 标记为敏感内容）\n"
-                + "• 编辑/粘贴弹窗，可修改后再次复制\n"
-                + "• 结果字数统计、点击文字回放录音位置\n\n"
-                + "【录音文件】\n"
-                + "• 录音可保存为 WAV（默认手动保存；“录音文件设置”可开启停止后自动保存）\n"
-                + "• 录音库：内置播放器（逐句时间轴、点击跳句、高亮当前句）、重新转写已保存 WAV、转写版本（保留最近 10 个，可切换/删除旧版本）、分享 WAV / 转写文本（.txt）、导出到“音乐/TinyASR”、重命名、删除、清理\n"
-                + "• 录音默认只在内存中；只有保存或开启自动保存后才写入应用私有目录，可随时删除\n\n"
-                + "【时间轴与字幕】\n"
-                + "• 转写结果按句显示开始–结束时间，点击时间或文字可从该处回放，播放时高亮当前句并自动滚动\n"
-                + "• 底部“时间轴”或菜单“转写时间轴”：复制带时间轴文本、导出到“下载/TinyASR”、分享 SRT / VTT 字幕文本或文件（.srt/.vtt）\n"
-                + "• 多片段：导出全部片段字幕 ZIP（每片段 SRT+VTT）或按片段顺序累加的合并 SRT\n"
-                + "• 保存的录音同时记录其时间轴与转写版本，可在“录音文件”中内置播放、逐句跳转、重新转写，并导出 / 分享字幕\n\n"
-                + "【体验与隐私】\n"
-                + "• 录音计时与输入电平、深色模式、48dp 触控按钮\n"
-                + "• 音频焦点保护：来电/闹钟/其他应用打断时自动停止\n"
-                + "• 耳机拔出自动停止录音\n"
-                + "• 切后台策略可选：停止录音（默认）或前台服务继续录音\n"
-                + "• 语音识别与转写全部在本机完成，音频与文字不上传\n\n"
-                + "【模型与诊断】\n"
-                + "• APK 不内置模型：按需下载 + 固定版本 + SHA-256 校验 + 缓存复用\n"
-                + "• 下载管理：进度/取消/暂停/继续/断点续传、下载前剩余空间检查、仅 Wi‑Fi、缓存配额（v1.6.0）\n"
-                + "• 模型缓存查看/清除、诊断日志查看/复制/保存/清空\n"
-                + "• 开源许可、第三方组件通知、隐私政策、版本更新信息应用内可查";
+        String features = t("当前版本 ") + getAppVersionName() + t(" 提供：\n\n")
+                + t("【语音转写】\n")
+                + t("• 实时录音转写：流式出字，停止后完整上下文二次解码\n")
+                + t("• 自动检测语言：说话过程中识别语种并自动切换/下载对应语言包\n")
+                + t("• 手动选择语言：37 个可选语言包（覆盖 75 种语言及变体）\n")
+                + t("• 音频/视频文件转写：系统文件选择器导入，本机解码转写\n")
+                + t("• 分享导入：其他应用“分享”音频/视频到本应用即自动转写\n")
+                + t("• 识别上下文（v1.5.1）：可填关键词/人名/术语、补充说明、相关文本与偏置强度（0.5–3.0）；仅在本机参与识别，不上传；空内容不启用偏置\n")
+                + t("• 保存后对下一次录音、语言切换后的重放以及文件转写/重新转写生效\n\n")
+                + t("【结果使用】\n")
+                + t("• 一键复制转写（含段落，Android 13+ 标记为敏感内容）\n")
+                + t("• 编辑/粘贴弹窗，可修改后再次复制\n")
+                + t("• 结果字数统计、点击文字回放录音位置\n\n")
+                + t("【录音文件】\n")
+                + t("• 录音可保存为 WAV（默认手动保存；“录音文件设置”可开启停止后自动保存）\n")
+                + t("• 录音库：内置播放器（逐句时间轴、点击跳句、高亮当前句）、重新转写已保存 WAV、转写版本（保留最近 10 个，可切换/删除旧版本）、分享 WAV / 转写文本（.txt）、导出到“音乐/TinyASR”、重命名、删除、清理\n")
+                + t("• 录音默认只在内存中；只有保存或开启自动保存后才写入应用私有目录，可随时删除\n\n")
+                + t("【时间轴与字幕】\n")
+                + t("• 转写结果按句显示开始–结束时间，点击时间或文字可从该处回放，播放时高亮当前句并自动滚动\n")
+                + t("• 底部“时间轴”或菜单“转写时间轴”：复制带时间轴文本、导出到“下载/TinyASR”、分享 SRT / VTT 字幕文本或文件（.srt/.vtt）\n")
+                + t("• 多片段：导出全部片段字幕 ZIP（每片段 SRT+VTT）或按片段顺序累加的合并 SRT\n")
+                + t("• 保存的录音同时记录其时间轴与转写版本，可在“录音文件”中内置播放、逐句跳转、重新转写，并导出 / 分享字幕\n\n")
+                + t("【体验与隐私】\n")
+                + t("• 录音计时与输入电平、深色模式、48dp 触控按钮\n")
+                + t("• 音频焦点保护：来电/闹钟/其他应用打断时自动停止\n")
+                + t("• 耳机拔出自动停止录音\n")
+                + t("• 切后台策略可选：停止录音（默认）或前台服务继续录音\n")
+                + t("• 语音识别与转写全部在本机完成，音频与文字不上传\n\n")
+                + t("【模型与诊断】\n")
+                + t("• APK 不内置模型：按需下载 + 固定版本 + SHA-256 校验 + 缓存复用\n")
+                + t("• 下载管理：进度/取消/暂停/继续/断点续传、下载前剩余空间检查、仅 Wi‑Fi、缓存配额（v1.6.0）\n")
+                + t("• 模型缓存查看/清除、诊断日志查看/复制/保存/清空\n")
+                + t("• 开源许可、第三方组件通知、隐私政策、版本更新信息应用内可查");
         new AlertDialog.Builder(this)
-                .setTitle("功能清单")
+                .setTitle(t("功能清单"))
                 .setMessage(features)
-                .setPositiveButton("查看版本更新信息", (d, w) -> showChangelogDialog())
-                .setNegativeButton("关闭", null)
+                .setPositiveButton(t("查看版本更新信息"), (d, w) -> showChangelogDialog())
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
     private void showBackgroundBehaviorDocDialog() {
         diagBackgroundBehaviorLog();
         new AlertDialog.Builder(this)
-                .setTitle("后台录音说明")
+                .setTitle(t("后台录音说明"))
                 .setMessage(backgroundBehaviorExplanation())
-                .setPositiveButton("去设置", (d, w) -> showRecordingSettingsDialog())
-                .setNegativeButton("关闭", null)
+                .setPositiveButton(t("去设置"), (d, w) -> showRecordingSettingsDialog())
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
     private String backgroundBehaviorExplanation() {
-        return "录音（尤其是语音转写）在应用切到后台后如何处理，取决于下面的设置：\n\n"
-                + "【停止录音（默认）】\n"
-                + "• 切到后台/锁屏时立即停止采集并释放麦克风，界面提示“应用进入后台，已停止录音”。\n"
-                + "• 已转写的文字保留；返回应用后点“开始录音”可继续追加，不会重复已有内容。\n"
-                + "• 最省电、隐私风险最低；缺点是不能锁屏后继续录入。\n\n"
-                + "【继续录音（前台服务）】\n"
-                + "• 切到后台后仍继续录音与识别，状态栏显示常驻通知（可一键“停止录音”）。\n"
-                + "• 需要系统允许通知；Android 14+ 使用 microphone 类型前台服务。\n"
-                + "• 更适合长时间录音（会议/讲座）；更耗电，且麦克风处于占用状态。\n\n"
-                + "【自动停止的情况（两种模式都会生效）】\n"
-                + "• 来电、闹钟、其他应用播放音频（音频焦点被抢占）\n"
-                + "• 拔出耳机/音频路由变化\n"
-                + "• 用户手动点“停止”或通知里的“停止录音”\n\n"
-                + "说明：由于 WebView 与原生录音都在本进程内，切后台继续录音必须依赖前台服务；"
-                + "部分定制系统（如鸿蒙/卓易通）可能限制后台麦克风，此时建议使用默认的“停止录音”。\n\n"
-                + "当前设置：" + (AppSettings.BG_CONTINUE.equals(bgPolicy) ? "继续录音（前台服务）" : "停止录音（默认）");
+        return t("录音（尤其是语音转写）在应用切到后台后如何处理，取决于下面的设置：\n\n")
+                + t("【停止录音（默认）】\n")
+                + t("• 切到后台/锁屏时立即停止采集并释放麦克风，界面提示“应用进入后台，已停止录音”。\n")
+                + t("• 已转写的文字保留；返回应用后点“开始录音”可继续追加，不会重复已有内容。\n")
+                + t("• 最省电、隐私风险最低；缺点是不能锁屏后继续录入。\n\n")
+                + t("【继续录音（前台服务）】\n")
+                + t("• 切到后台后仍继续录音与识别，状态栏显示常驻通知（可一键“停止录音”）。\n")
+                + t("• 需要系统允许通知；Android 14+ 使用 microphone 类型前台服务。\n")
+                + t("• 更适合长时间录音（会议/讲座）；更耗电，且麦克风处于占用状态。\n\n")
+                + t("【自动停止的情况（两种模式都会生效）】\n")
+                + t("• 来电、闹钟、其他应用播放音频（音频焦点被抢占）\n")
+                + t("• 拔出耳机/音频路由变化\n")
+                + t("• 用户手动点“停止”或通知里的“停止录音”\n\n")
+                + t("说明：由于 WebView 与原生录音都在本进程内，切后台继续录音必须依赖前台服务；")
+                + t("部分定制系统（如鸿蒙/卓易通）可能限制后台麦克风，此时建议使用默认的“停止录音”。\n\n")
+                + t("当前设置：") + (AppSettings.BG_CONTINUE.equals(bgPolicy) ? t("继续录音（前台服务）") : t("停止录音（默认）"));
     }
 
     private void showRecordingSettingsDialog() {
         final String[] labels = {
-                "停止录音（默认，切回后点开始录音继续）",
-                "继续录音（前台服务 + 常驻通知，后台持续转写）"
+                t("停止录音（默认，切回后点开始录音继续）"),
+                t("继续录音（前台服务 + 常驻通知，后台持续转写）")
         };
         int checked = AppSettings.BG_CONTINUE.equals(bgPolicy) ? 1 : 0;
         new AlertDialog.Builder(this)
-                .setTitle("切到后台时")
+                .setTitle(t("切到后台时"))
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     String policy = which == 1 ? AppSettings.BG_CONTINUE : AppSettings.BG_STOP;
                     saveBackgroundPolicy(policy);
@@ -3039,11 +3102,11 @@ public class MainActivity extends Activity {
                     } else {
                         BackgroundRecordingService.stop(this);
                     }
-                    toast("已设置：" + labels[which]);
+                    toast(t("已设置：") + labels[which]);
                     d.dismiss();
                 })
-                .setNeutralButton("录音文件设置", (d, w) -> showRecordingFileSettings())
-                .setNegativeButton("取消", null)
+                .setNeutralButton(t("录音文件设置"), (d, w) -> showRecordingFileSettings())
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -3051,11 +3114,11 @@ public class MainActivity extends Activity {
     private void showRecordingFileSettings() {
         final boolean auto = AppSettings.autoSaveRecording(this);
         final String[] items = {
-                "录音结束后自动保存：" + (auto ? "开" : "关"),
-                "保留条数：" + (AppSettings.recordingKeepCount(this) == 0
-                        ? "不限" : AppSettings.recordingKeepCount(this) + " 条"),
-                "立即保存本次录音",
-                "打开录音文件列表"
+                t("录音结束后自动保存：") + (auto ? t("开") : t("关")),
+                t("保留条数：") + (AppSettings.recordingKeepCount(this) == 0
+                        ? t("不限") : AppSettings.recordingKeepCount(this) + t(" 条")),
+                t("立即保存本次录音"),
+                t("打开录音文件列表")
         };
         // A vertical list of buttons in a custom view. (An AlertDialog cannot show setMessage and
         // setItems at the same time: the message replaces the list, which hid these options.)
@@ -3064,7 +3127,7 @@ public class MainActivity extends Activity {
         int pad = dp(20);
         box.setPadding(pad, dp(4), pad, dp(4));
         TextView msg = new TextView(this);
-        msg.setText("默认不自动保存：录音只存在于内存，退出即丢弃。开启后每次停止录音会另存为 WAV（约 32 KB/秒）。");
+        msg.setText(t("默认不自动保存：录音只存在于内存，退出即丢弃。开启后每次停止录音会另存为 WAV（约 32 KB/秒）。"));
         msg.setTextSize(13f);
         msg.setTextColor(getColor(R.color.text));
         box.addView(msg, new LinearLayout.LayoutParams(
@@ -3087,7 +3150,7 @@ public class MainActivity extends Activity {
                         boolean now = !AppSettings.autoSaveRecording(this);
                         AppSettings.setAutoSaveRecording(this, now);
                         DiagLog.i("rec", "auto-save recording = " + now);
-                        toast("录音结束后自动保存：" + (now ? "开" : "关"));
+                        toast(t("录音结束后自动保存：") + (now ? t("开") : t("关")));
                         if (holder[0] != null) holder[0].dismiss();
                         showRecordingFileSettings();
                         break;
@@ -3111,28 +3174,28 @@ public class MainActivity extends Activity {
             box.addView(row, lp);
         }
         holder[0] = new AlertDialog.Builder(this)
-                .setTitle("录音文件设置")
+                .setTitle(t("录音文件设置"))
                 .setView(box)
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
     private void showKeepCountChooser() {
         final int[] options = {10, 50, 100, 300, 0};
-        String[] labels = {"保留 10 条", "保留 50 条", "保留 100 条（默认）", "保留 300 条", "不限制"};
+        String[] labels = {t("保留 10 条"), t("保留 50 条"), t("保留 100 条（默认）"), t("保留 300 条"), t("不限制")};
         int checked = 2;
         int cur = AppSettings.recordingKeepCount(this);
         for (int i = 0; i < options.length; i++) if (options[i] == cur) checked = i;
         new AlertDialog.Builder(this)
-                .setTitle("保留录音条数")
+                .setTitle(t("保留录音条数"))
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     AppSettings.setRecordingKeepCount(this, options[which]);
                     DiagLog.i("rec", "recording keep count = " + options[which]);
                     d.dismiss();
-                    toast("保留条数已更新");
+                    toast(t("保留条数已更新"));
                     showRecordingFileSettings();
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -3162,7 +3225,7 @@ public class MainActivity extends Activity {
         tv.setTextColor(getColor(R.color.text));
         tv.setTextIsSelectable(true);
         tv.setHorizontallyScrolling(false);
-        tv.setText("正在读取日志…");
+        tv.setText(t("正在读取日志…"));
         int pad = dp(12);
         tv.setPadding(pad, dp(8), pad, dp(8));
 
@@ -3178,11 +3241,11 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(6), dp(8), dp(6), dp(2));
-        final Button bCopy = dialogButton("复制");
-        final Button bSave = dialogButton("保存");
-        final Button bClear = dialogButton("清空");
-        final Button bAbout = dialogButton("关于");
-        final Button bClose = dialogButton("关闭");
+        final Button bCopy = dialogButton(t("复制"));
+        final Button bSave = dialogButton(t("下载诊断"));
+        final Button bClear = dialogButton(t("清空"));
+        final Button bAbout = dialogButton(t("关于"));
+        final Button bClose = dialogButton(t("关闭"));
         for (Button b : new Button[]{bCopy, bSave, bClear, bAbout, bClose}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.setMargins(dp(2), 0, dp(2), 0);
@@ -3192,7 +3255,7 @@ public class MainActivity extends Activity {
         box.addView(row);
 
         final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("诊断日志")
+                .setTitle(t("诊断日志"))
                 .setView(box)
                 .create();
 
@@ -3203,22 +3266,23 @@ public class MainActivity extends Activity {
             final String cur = DiagLog.readAll();
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                copyToClipboard(cur, "诊断日志");
+                copyToClipboard(cur, t("诊断日志"));
                 tv.setText(cur);
             });
         }));
         bSave.setOnClickListener(v -> {
-            // The log contains device identifiers / system properties: tell the user before it leaves the app data dir.
+            // The diagnostic bundle contains device identifiers / system properties: tell the user before it leaves the app data dir.
             new AlertDialog.Builder(this)
-                    .setTitle("保存诊断日志？")
-                    .setMessage("日志只用于排查问题，其中的内容包含：\n"
-                            + "• 设备厂商/型号、Android 版本、系统属性（如 EMUI/HarmonyOS）\n"
-                            + "• WebView 版本与 User-Agent、屏幕与内存信息\n"
-                            + "• 权限状态、麦克风尝试、模型下载与校验结果、错误信息\n\n"
-                            + "不包含：转写正文、录音音频、文件内容、位置或联系人。\n\n"
-                            + "保存后会写入“下载/TinyASR/”，请自行决定是否分享给他人。")
-                    .setPositiveButton("保存", (d, w) -> exportLogsAsync(tv))
-                    .setNegativeButton("取消", null)
+                    .setTitle(t("下载诊断包？"))
+                    .setMessage(t("诊断包只用于排查问题，其中的内容包含：\n")
+                            + t("• 设备厂商/型号、Android 版本、系统属性（如 EMUI/HarmonyOS）\n")
+                            + t("• WebView 版本与 User-Agent、屏幕与内存信息\n")
+                            + t("• 权限状态、麦克风尝试、模型下载与校验结果、错误信息\n")
+                            + t("• 页面引擎状态（录音/音频统计、转写字数、恢复次数）与错误堆栈\n\n")
+                            + t("不包含：转写正文、录音音频、文件内容、位置或联系人。\n\n")
+                            + t("保存后会写入“下载/TinyASR/”，请自行决定是否分享给他人。"))
+                    .setPositiveButton(t("下载"), (d, w) -> exportDiagnosticsAsync(tv))
+                    .setNegativeButton(t("取消"), null)
                     .show();
         });
         bClear.setOnClickListener(v -> ioExecutor.execute(() -> {
@@ -3235,18 +3299,65 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void exportLogsAsync(final TextView tv) {
-        Toast.makeText(this, "正在保存日志…", Toast.LENGTH_SHORT).show();
+    /** v1.6.2: snapshot the live page state, then build and save the diagnostic ZIP off the main thread. */
+    private void exportDiagnosticsAsync(final TextView tv) {
+        Toast.makeText(this, t("正在生成诊断包…"), Toast.LENGTH_SHORT).show();
+        final String appState = diagnosticAppState();
+        if (webView == null) {
+            runDiagnosticExport(tv, appState, "{}");
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){try{return window.__tinyasrGetDiagnosticEncoded?window.__tinyasrGetDiagnosticEncoded():'';}catch(e){return '';}})()",
+                value -> {
+                    String snapshot = decodeEncodedPageString(value);
+                    if (snapshot == null || snapshot.trim().isEmpty()) {
+                        snapshot = "{\"note\":\"page diagnostic snapshot unavailable\"}";
+                    }
+                    runDiagnosticExport(tv, appState, snapshot);
+                });
+    }
+
+    private void runDiagnosticExport(final TextView tv, final String appState, final String pageSnapshot) {
         ioExecutor.execute(() -> {
-            final String msg = DiagLog.export(MainActivity.this);
-            DiagLog.i("diag", "export result: " + msg);
+            final String msg = DiagLog.exportDiagnostics(MainActivity.this, pageSnapshot, appState);
+            DiagLog.i("diag", "diagnostic export result: " + msg);
             final String logs = DiagLog.readAll();
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                tv.setText(logs);
+                if (tv != null) tv.setText(logs);
             });
         });
+    }
+
+    private String diagnosticAppState() {
+        long cacheBytes = 0L;
+        try { cacheBytes = assetServer != null ? assetServer.totalCachedBytes() : 0; } catch (Throwable ignored) { }
+        return "recordingActive=" + recordingActive
+                + ", nativeMicRunning=" + (nativeMic != null && nativeMic.isRunning())
+                + ", retranscribing=" + retranscribing
+                + ", backgroundServiceRunning=" + BackgroundRecordingService.running
+                + ", theme=" + (isNightMode() ? "dark" : "light")
+                + ", uiLanguage=" + AppSettings.uiLanguage(this)
+                + ", cacheBytes=" + cacheBytes;
+    }
+
+    /** v1.6.2: shown when the page reports that the WASM recognition engine failed. */
+    private void showEngineErrorDialog(String message, boolean wasRecording) {
+        String summary = message == null ? "" : message.trim().replaceAll("\\s+", " ");
+        if (summary.length() > 240) summary = summary.substring(0, 240) + "…";
+        String msg = (wasRecording
+                ? t("识别过程中引擎出错，已自动停止录音并释放麦克风；已识别的文字已保留。\n\n")
+                : t("识别引擎出错；已保留当前结果。\n\n"))
+                + t("错误摘要：") + summary + "\n\n"
+                + t("可下载诊断包反馈问题（包含设备、WebView、引擎状态与日志，不包含录音音频和转写正文）。");
+        new AlertDialog.Builder(this)
+                .setTitle(t("识别引擎出错"))
+                .setMessage(msg)
+                .setPositiveButton(t("下载诊断包"), (d, w) -> exportDiagnosticsAsync(null))
+                .setNegativeButton(t("关闭"), null)
+                .show();
     }
 
     private void reloadLogsAsync(final TextView tv) {
@@ -3274,47 +3385,47 @@ public class MainActivity extends Activity {
         try {
             micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         } catch (Throwable ignored) { }
-        String msg = "TinyASR 语音转写 " + version + "\n\n"
-                + "非官方 Android 客户端，基于 dkaraush/tinyasr（GPL-3.0-or-later）；与 Telegram 及上游作者无隶属或背书关系。\n\n"
-                + "当前状态：麦克风权限" + (micGranted ? "已授权" : "未授权") + "；主题" + (isNightMode() ? "深色" : "浅色")
-                + "；缓存 " + String.format(Locale.US, "%.2f MiB", assetServer != null ? assetServer.totalCachedBytes() / 1048576.0 : 0.0) + "。\n\n"
-                + "上游：https://github.com/dkaraush/tinyasr（commit 39021c5）；模型：huggingface.co/TelegramMessenger/TinyASR（revision "
-                + WebAssetServer.HF_REVISION + "）。\n"
-                + "本应用对官方 Web 页面做了中文化、移动端样式、复制辅助、诊断转发与麦克风回退等修改，详见“开源许可 → 修改说明”。\n\n"
-                + "许可证：GPL-3.0-or-later（本应用与分发的 TinyASR 引擎/模型均适用）。如向他人分发本 APK，请同时提供对应源码或书面源码获取方式；源码与构建脚本位于项目目录，可随安装包附上或公开发布。\n\n"
-                + "隐私：语音识别与转写在本机完成，音频与转写内容不上传服务器；仅首次使用/下载新语言包时访问 huggingface.co、hf-mirror.com 等官方模型源。诊断日志只保存在本机，只有您主动点“保存/复制”才会离开设备；日志含设备型号、系统属性、WebView 版本与错误信息，不包含转写正文。\n\n"
-                + "第三方组件：Silero VAD（MIT）、Whisper-tiny encoder（MIT，tinylid 基础）、YODAS v3 数据集（CC BY 3.0）等，详见“开源许可与声明 → 第三方通知”。\n\n"
-                + "版本更新：点击下方“版本更新信息”查看当前版本说明与历史版本更新内容。";
+        String msg = t("TinyASR 语音转写 ") + version + "\n\n"
+                + t("非官方 Android 客户端，基于 dkaraush/tinyasr（GPL-3.0-or-later）；与 Telegram 及上游作者无隶属或背书关系。\n\n")
+                + t("当前状态：麦克风权限") + (micGranted ? t("已授权") : t("未授权")) + t("；主题") + (isNightMode() ? t("深色") : t("浅色"))
+                + t("；缓存 ") + String.format(Locale.US, "%.2f MiB", assetServer != null ? assetServer.totalCachedBytes() / 1048576.0 : 0.0) + t("。\n\n")
+                + t("上游：https://github.com/dkaraush/tinyasr（commit 39021c5）；模型：huggingface.co/TelegramMessenger/TinyASR（revision ")
+                + WebAssetServer.HF_REVISION + t("）。\n")
+                + t("本应用对官方 Web 页面做了中文化、移动端样式、复制辅助、诊断转发与麦克风回退等修改，详见“开源许可 → 修改说明”。\n\n")
+                + t("许可证：GPL-3.0-or-later（本应用与分发的 TinyASR 引擎/模型均适用）。如向他人分发本 APK，请同时提供对应源码或书面源码获取方式；源码与构建脚本位于项目目录，可随安装包附上或公开发布。\n\n")
+                + t("隐私：语音识别与转写在本机完成，音频与转写内容不上传服务器；仅首次使用/下载新语言包时访问 huggingface.co、hf-mirror.com 等官方模型源。诊断日志与诊断包只保存在本机，只有您主动点“下载/复制”才会离开设备；包含设备型号、系统属性、WebView 版本、页面引擎状态与错误信息，不包含转写正文。\n\n")
+                + t("第三方组件：Silero VAD（MIT）、Whisper-tiny encoder（MIT，tinylid 基础）、YODAS v3 数据集（CC BY 3.0）等，详见“开源许可与声明 → 第三方通知”。\n\n")
+                + t("版本更新：点击下方“版本更新信息”查看当前版本说明与历史版本更新内容。");
         new AlertDialog.Builder(this)
-                .setTitle("关于 TinyASR 语音转写")
+                .setTitle(t("关于 TinyASR 语音转写"))
                 .setMessage(msg)
-                .setPositiveButton("开源许可与声明", (d, w) -> showLicenseChooser())
-                .setNeutralButton("版本更新信息", (d, w) -> showChangelogDialog())
-                .setNegativeButton("关闭", null)
+                .setPositiveButton(t("开源许可"), (d, w) -> showLicenseChooser())
+                .setNeutralButton(t("版本更新信息"), (d, w) -> showChangelogDialog())
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
     /** Version update notes (current version + changelog), bundled as assets/licenses/CHANGELOG.md. */
     private void showChangelogDialog() {
         DiagLog.i("ui", "changelog dialog opened");
-        showTextAssetDialog("版本更新信息 · 当前 " + getAppVersionName(), "licenses/CHANGELOG.md");
+        showTextAssetDialog(t("版本更新信息 · 当前 ") + getAppVersionName(), "licenses/CHANGELOG.md");
     }
 
     private void showLicenseChooser() {
         new AlertDialog.Builder(this)
-                .setTitle("开源许可与声明")
+                .setTitle(t("开源许可与声明"))
                 .setItems(new String[]{
-                        "GPL-3.0 许可证（TinyASR 上游）",
-                        "第三方组件通知（Silero / Whisper / YODAS 等）",
-                        "对上游 Web 页面的修改说明（CHANGES）",
-                        "隐私政策（本机处理、日志与网络说明）"
+                        t("GPL-3.0 许可证（TinyASR 上游）"),
+                        t("第三方组件通知（Silero / Whisper / YODAS 等）"),
+                        t("对上游 Web 页面的修改说明（CHANGES）"),
+                        t("隐私政策（本机处理、日志与网络说明）")
                 }, (d, which) -> {
-                    if (which == 0) showTextAssetDialog("GPL-3.0 许可证", "licenses/tinyasr-LICENSE.txt");
-                    else if (which == 1) showTextAssetDialog("第三方组件通知", "licenses/THIRD_PARTY_NOTICES.md");
-                    else if (which == 2) showTextAssetDialog("修改说明", "licenses/CHANGES.md");
-                    else showTextAssetDialog("隐私政策", "licenses/PRIVACY.md");
+                    if (which == 0) showTextAssetDialog(t("GPL-3.0 许可证"), "licenses/tinyasr-LICENSE.txt");
+                    else if (which == 1) showTextAssetDialog(t("第三方组件通知"), "licenses/THIRD_PARTY_NOTICES.md");
+                    else if (which == 2) showTextAssetDialog(t("修改说明"), "licenses/CHANGES.md");
+                    else showTextAssetDialog(t("隐私政策"), "licenses/PRIVACY.md");
                 })
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
@@ -3326,7 +3437,7 @@ public class MainActivity extends Activity {
         tv.setTextColor(getColor(R.color.text));
         tv.setTextIsSelectable(true);
         tv.setHorizontallyScrolling(false);
-        tv.setText("正在加载…");
+        tv.setText(t("正在加载…"));
         int pad = dp(16);
         tv.setPadding(pad, dp(12), pad, dp(12));
         ScrollView sv = new ScrollView(this);
@@ -3338,7 +3449,7 @@ public class MainActivity extends Activity {
         final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setView(box)
-                .setPositiveButton("关闭", null)
+                .setPositiveButton(t("关闭"), null)
                 .create();
         ioExecutor.execute(() -> {
             String content;
@@ -3349,7 +3460,7 @@ public class MainActivity extends Activity {
                 while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
                 content = new String(bos.toByteArray(), StandardCharsets.UTF_8);
             } catch (Throwable t) {
-                content = "读取失败：" + t;
+                content = t("读取失败：") + t;
             }
             final String text = content;
             mainHandler.post(() -> {
@@ -3396,17 +3507,32 @@ public class MainActivity extends Activity {
             DiagLog.fromJs(level, tag, message);
             // v1.6.0: the first model download is a good moment to ask for notification permission so the
             // foreground-service progress notification can be shown on Android 13+.
-            if (!downloadNotifPrompted && message != null && message.startsWith("正在下载")
+            if (!downloadNotifPrompted && message != null && message.startsWith(t("正在下载"))
                     && ("page-download".equals(tag) || "page-status".equals(tag))) {
                 downloadNotifPrompted = true;
                 runOnUiThread(() -> ensureNotificationPermission());
             }
             // v1.6.0: actionable failure UI for boot failures and model download failures.
-            if (message != null && (("page-status".equals(tag) && message.startsWith("启动失败"))
-                    || (("page-download".equals(tag) || "page-status".equals(tag)) && message.startsWith("模型下载失败")))) {
+            if (message != null && (("page-status".equals(tag) && message.startsWith(t("启动失败")))
+                    || (("page-download".equals(tag) || "page-status".equals(tag)) && message.startsWith(t("模型下载失败"))))) {
                 final String detail = message;
                 runOnUiThread(() -> maybeShowPreparationFailure(detail));
             }
+        }
+
+        /**
+         * v1.6.2: the page now stops recording and releases the microphone on an engine failure, then reports it
+         * here so the user gets an actionable summary and a one-tap diagnostic bundle download.
+         */
+        @JavascriptInterface
+        public void onEngineError(final String message, final boolean wasRecording) {
+            if (!trusted("onEngineError")) return;
+            DiagLog.e("engine", "page reported engine failure; wasRecording=" + wasRecording
+                    + "; " + (message == null ? "" : message.replace('\n', ' ')));
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                showEngineErrorDialog(message, wasRecording);
+            });
         }
 
         @JavascriptInterface
@@ -3472,7 +3598,7 @@ public class MainActivity extends Activity {
         if (stoppedInBackground) {
             stoppedInBackground = false;
             // The page was already reset when the app went to the background; tell the user how to resume.
-            toast("录音已在后台停止；点“开始录音”可继续追加转写");
+            toast(t("录音已在后台停止；点“开始录音”可继续追加转写"));
         }
         DiagLog.i("bg", "onResume: policy=" + bgPolicy + ", recordingActive=" + recordingActive
                 + ", serviceRunning=" + BackgroundRecordingService.running);
@@ -3521,13 +3647,13 @@ public class MainActivity extends Activity {
                 BackgroundRecordingService.start(this);
                 pauseWebView(false);
                 DiagLog.i("bg", where + ": keeping recording in background via foreground service");
-                toast("已切换到后台继续录音（通知栏可停止）");
+                toast(t("已切换到后台继续录音（通知栏可停止）"));
             }
             // Do not pause the WebView: its JS keeps receiving audio chunks and updating the transcript.
             return;
         }
         DiagLog.i("bg", where + ": stopping recording because background policy is stop");
-        stopActiveRecording("应用进入后台，已停止录音。");
+        stopActiveRecording(t("应用进入后台，已停止录音。"));
         stoppedInBackground = true;
         pauseWebView(true);
     }

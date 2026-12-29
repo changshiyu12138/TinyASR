@@ -1,13 +1,20 @@
 package com.tinyasr.mobile;
 
+import static com.tinyasr.mobile.UiText.t;
+
 import android.content.ContentValues;
 import android.content.Context;
+import android.Manifest;
+import android.app.ActivityManager;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Log;
+import android.webkit.WebView;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -216,11 +223,11 @@ final class DiagLog {
     }
 
     static String readAll() {
-        if (logFile == null) return "(诊断日志尚未初始化)";
+        if (logFile == null) return t("(诊断日志尚未初始化)");
         flushPending(800);
         synchronized (FILE_LOCK) {
             try {
-                if (!logFile.exists()) return "(暂无日志)";
+                if (!logFile.exists()) return t("(暂无日志)");
                 long len = logFile.length();
                 long skip = Math.max(0, len - MAX_BYTES);
                 try (FileInputStream in = new FileInputStream(logFile)) {
@@ -235,11 +242,11 @@ final class DiagLog {
                     int n;
                     while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
                     String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                    if (skip > 0) text = "(仅显示最近日志；更早内容已滚动)\n" + text;
+                    if (skip > 0) text = t("(仅显示最近日志；更早内容已滚动)\n") + text;
                     return sanitizeForDisplay(text);
                 }
             } catch (Throwable t) {
-                return "(读取日志失败: " + t + ")";
+                return t("(读取日志失败: ") + t + ")";
             }
         }
     }
@@ -269,13 +276,13 @@ final class DiagLog {
                 QUEUE.clear();
                 if (logFile != null) {
                     try (FileOutputStream out = new FileOutputStream(logFile, false)) {
-                        out.write((formatNow() + " [INFO] [diag] 日志已清空\n").getBytes(StandardCharsets.UTF_8));
+                        out.write((formatNow() + t(" [INFO] [diag] 日志已清空\n")).getBytes(StandardCharsets.UTF_8));
                     }
                 }
                 if (oldFile != null && oldFile.exists()) oldFile.delete();
             } catch (Throwable ignored) { }
         }
-        try { Log.println(Log.INFO, TAG, "[diag] 日志已清空"); } catch (Throwable ignored) { }
+        try { Log.println(Log.INFO, TAG, t("[diag] 日志已清空")); } catch (Throwable ignored) { }
     }
 
     /**
@@ -304,8 +311,8 @@ final class DiagLog {
                     if (os == null) throw new IOException("openOutputStream returned null");
                     os.write(data);
                 }
-                log("INFO", "diag", "日志已导出到 下载/TinyASR/" + name);
-                return "日志已保存到：下载/TinyASR/" + name;
+                log("INFO", "diag", t("日志已导出到 下载/TinyASR/") + name);
+                return t("日志已保存到：下载/TinyASR/") + name;
             } catch (Throwable t) {
                 log("WARN", "diag", "MediaStore export failed: " + t);
             }
@@ -317,11 +324,112 @@ final class DiagLog {
             if (!dir.isDirectory()) dir.mkdirs();
             File f = new File(dir, name);
             try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
-            log("INFO", "diag", "日志已导出到 " + f.getAbsolutePath());
-            return "日志已保存到：" + f.getAbsolutePath();
+            log("INFO", "diag", t("日志已导出到 ") + f.getAbsolutePath());
+            return t("日志已保存到：") + f.getAbsolutePath();
         } catch (Throwable t) {
             log("ERROR", "diag", "export failed: " + t);
-            return "保存日志失败：" + t;
+            return t("保存日志失败：") + t;
+        }
+    }
+
+    /**
+     * v1.6.2: builds the human-readable diagnostic report that is bundled with the page snapshot and the raw
+     * application log. Device identifiers are included (the user explicitly downloads this to report a problem);
+     * transcript text, audio, files, location and contacts are not.
+     */
+    static String buildDiagnosticReport(Context context, String pageSnapshot, String appState, String log) {
+        StringBuilder sb = new StringBuilder(64 * 1024);
+        sb.append("TinyASR Android diagnostic bundle\n");
+        sb.append("Generated: ").append(formatNow()).append("\n");
+        String version = "?";
+        try {
+            PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            version = pi.versionName + " (" + pi.versionCode + ")";
+        } catch (Throwable ignored) { }
+        sb.append("App: ").append(version).append(" package=").append(context.getPackageName()).append("\n");
+        sb.append("Device: ").append(Build.MANUFACTURER).append(" / ").append(Build.BRAND)
+                .append(" / ").append(Build.MODEL).append("\n");
+        sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT)
+                .append("), display=").append(Build.DISPLAY).append("\n");
+        sb.append("Fingerprint: ").append(Build.FINGERPRINT).append("\n");
+        try {
+            PackageInfo wp = WebView.getCurrentWebViewPackage();
+            if (wp != null) {
+                sb.append("WebView: ").append(wp.packageName).append(" ").append(wp.versionName)
+                        .append(" (").append(wp.versionCode).append(")\n");
+            } else {
+                sb.append("WebView: provider unknown\n");
+            }
+        } catch (Throwable t) {
+            sb.append("WebView: provider query failed: ").append(t).append("\n");
+        }
+        sb.append("Locale: ").append(Locale.getDefault().toLanguageTag()).append("\n");
+        try {
+            boolean mic = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+            sb.append("Mic permission: ").append(mic ? "granted" : "denied").append("\n");
+        } catch (Throwable ignored) { }
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                sb.append("RAM: total=").append(mi.totalMem / 1048576).append(" MiB, available=")
+                        .append(mi.availMem / 1048576).append(" MiB, lowMemory=").append(mi.lowMemory).append("\n");
+            }
+        } catch (Throwable ignored) { }
+        sb.append("App state: ").append(appState == null ? "" : appState).append("\n");
+        sb.append("\n===== Page diagnostic (JSON; state/counts/error text only, no transcript text) =====\n");
+        sb.append(pageSnapshot == null || pageSnapshot.trim().isEmpty() ? "{}" : pageSnapshot).append("\n");
+        sb.append("\n===== Application log =====\n").append(log == null ? "" : log).append("\n");
+        return sb.toString();
+    }
+
+    /**
+     * v1.6.2: downloads a ZIP with report.txt, page-diagnostic.json and tinyasr.log. Same destination rules as
+     * {@link #export(Context)}: MediaStore Downloads/TinyASR on Android 10+, app external/internal files otherwise.
+     * Must be called off the main thread.
+     */
+    static String exportDiagnostics(Context context, String pageSnapshot, String appState) {
+        String log = readAll();
+        byte[] data;
+        try {
+            String report = buildDiagnosticReport(context, pageSnapshot, appState, log);
+            String page = pageSnapshot == null || pageSnapshot.trim().isEmpty() ? "{}" : pageSnapshot;
+            data = DiagnosticPack.buildZip(report, page, log);
+        } catch (Throwable t) {
+            log("ERROR", "diag", "diagnostic pack build failed: " + t);
+            return t("生成诊断包失败：") + t;
+        }
+        String name = "tinyasr-diagnostics-" + formatFileNow() + ".zip";
+        if (Build.VERSION.SDK_INT >= 29 && context != null) {
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TinyASR");
+                Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("MediaStore insert returned null");
+                try (OutputStream os = context.getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new IOException("openOutputStream returned null");
+                    os.write(data);
+                }
+                log("INFO", "diag", t("诊断包已导出到 下载/TinyASR/") + name);
+                return t("诊断包已保存到：下载/TinyASR/") + name;
+            } catch (Throwable t) {
+                log("WARN", "diag", "MediaStore diagnostic export failed: " + t);
+            }
+        }
+        try {
+            File dir = context != null ? context.getExternalFilesDir("logs") : null;
+            if (dir == null) dir = new File(appContext.getFilesDir(), "logs");
+            if (!dir.isDirectory()) dir.mkdirs();
+            File f = new File(dir, name);
+            try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
+            log("INFO", "diag", t("诊断包已导出到 ") + f.getAbsolutePath());
+            return t("诊断包已保存到：") + f.getAbsolutePath();
+        } catch (Throwable t) {
+            log("ERROR", "diag", "diagnostic export failed: " + t);
+            return t("保存诊断包失败：") + t;
         }
     }
 
