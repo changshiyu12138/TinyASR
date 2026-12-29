@@ -1,0 +1,3333 @@
+package com.tinyasr.mobile;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PersistableBundle;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.method.ScrollingMovementMethod;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
+import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * TinyASR Android shell.
+ *
+ * The speech engine and UI are the official TinyASR WebAssembly web demo, loaded from the
+ * bundled assets into a secure virtual https origin. Models are NOT bundled: the web page
+ * decides which language pack / helper it needs (auto language detection uses tinylid) and
+ * requests it; WebAssetServer streams the download from the official distribution, shows
+ * progress in the page, and caches it in the app's private storage for offline reuse.
+ *
+ * v1.1.0: adds diagnostics (DiagLog + "诊断" dialog) and a native AudioRecord microphone
+ * fallback for WebViews whose getUserMedia() cannot start an audio source (e.g. HarmonyOS /
+ * 卓易通 reports "Could not start audio source").
+ */
+public class MainActivity extends Activity {
+    private static final int REQ_AUDIO = 1001;
+    private static final int REQ_FILE = 1002;
+    private static final int REQ_NOTIFICATION = 1003;
+
+    private WebView webView;
+    private ProgressBar loadingBar;
+    private TextView subtitle;
+    private WebAssetServer assetServer;
+    private NativeMic nativeMic;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private RecordingStore recordings;   // v1.4.0 recording library
+    private volatile boolean savingRecording = false;
+
+    // v1.4.2: built-in recording player (MediaPlayer + clickable timeline rows)
+    private AlertDialog playerDialog;
+    private MediaPlayer player;
+    private boolean playerPlaying = false;
+    private boolean playerTracking = false;
+    private int playerDurationMs = 0;
+    // v1.5.0: re-transcription of a saved WAV through the bundled page (reuses /shared/import).
+    private boolean retranscribing = false;
+    private AlertDialog retranscriptionProgress;
+    private static final long RETRANSCRIBE_TIMEOUT_MS = 180_000L;
+    private int playerActiveRow = -1;
+    private TextView playerPosition;
+    private Button playerToggle;
+    private SeekBar playerSeek;
+    private ScrollView playerScroll;
+    private final ArrayList<TextView> playerRows = new ArrayList<>();
+    private final java.util.List<SubtitleFormatter.Segment> playerSegments = new ArrayList<>();
+    /** True while the bundled local page is the trusted document (set when START_URL is served). */
+    private volatile boolean trustedPage = false;
+    private volatile boolean recordingActive = false;
+    private boolean stoppedInBackground = false;
+
+    // Audio focus / headset-unplug handling while recording.
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private boolean hasAudioFocus = false;
+    private boolean noisyReceiverRegistered = false;
+
+    // Shared audio/video import (ACTION_SEND from other apps).
+    private static final long MAX_SHARE_BYTES = 300L * 1024L * 1024L;
+    private volatile boolean pageFinished = false;
+    private volatile boolean sharedReady = false;
+    private volatile String sharedName = "shared_audio";
+    private volatile String sharedMime = "application/octet-stream";
+
+    // v1.2.1: background behavior while recording.
+    /** "stop" (default) = stop recording when the app leaves the foreground; "continue" = keep recording via a foreground service. */
+    private String bgPolicy = AppSettings.BG_STOP;
+    private boolean pausedByUserLeaving = false;
+
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                DiagLog.i("mic", "ACTION_AUDIO_BECOMING_NOISY (headset unplugged / audio route changed)");
+                if (recordingActive || (nativeMic != null && nativeMic.isRunning())) {
+                    stopActiveRecording("耳机已断开，已停止录音。");
+                }
+            }
+        }
+    };
+
+    // ------------------------------------------------------------------ audio focus
+
+    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
+        DiagLog.i("mic", "audio focus change: " + change);
+        if (change == AudioManager.AUDIOFOCUS_LOSS
+                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            hasAudioFocus = false;
+            if (recordingActive || (nativeMic != null && nativeMic.isRunning())) {
+                stopActiveRecording("其他应用正在使用音频，已停止录音。");
+            }
+        }
+    };
+
+    /** Requests transient-exclusive focus for recording; returns true when granted (or when unavailable). */
+    private boolean requestAudioFocus() {
+        try {
+            if (audioManager == null) {
+                audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null) return true;
+            if (hasAudioFocus) return true;
+            int result;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (audioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build();
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                            .setAudioAttributes(attrs)
+                            .setOnAudioFocusChangeListener(focusListener)
+                            .setWillPauseWhenDucked(true)
+                            .build();
+                }
+                result = audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                result = audioManager.requestAudioFocus(focusListener,
+                        AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+            }
+            hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            DiagLog.i("mic", "audio focus requested: " + (hasAudioFocus ? "granted" : "denied/not granted"));
+            return true; // never block recording on focus: some containers deny focus outright
+        } catch (Throwable t) {
+            DiagLog.w("mic", "audio focus request failed: " + t);
+            return true;
+        }
+    }
+
+    private void abandonAudioFocus() {
+        hasAudioFocus = false;
+        try {
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (audioFocusRequest != null) audioManager.abandonAudioFocusRequest(audioFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        } catch (Throwable t) {
+            DiagLog.w("mic", "abandon audio focus failed: " + t);
+        }
+    }
+
+    private void registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return;
+        try {
+            registerReceiver(noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+            noisyReceiverRegistered = true;
+        } catch (Throwable t) {
+            DiagLog.w("mic", "register noisy receiver failed: " + t);
+        }
+    }
+
+    private void unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return;
+        try {
+            unregisterReceiver(noisyReceiver);
+        } catch (Throwable ignored) {
+        }
+        noisyReceiverRegistered = false;
+    }
+
+    private ValueCallback<Uri[]> pendingFileCallback;
+    private PermissionRequest pendingAudioRequest;
+    private long micGuidanceShownAt = 0L;
+    private static final long MIC_GUIDANCE_SUPPRESS_MS = 5000L;
+
+    private interface TextCallback {
+        void onText(String text);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        DiagLog.init(getApplicationContext());
+        installCrashHandler();
+        setContentView(R.layout.activity_main);
+        setupSystemBars();
+
+        webView = findViewById(R.id.webview);
+        loadingBar = findViewById(R.id.loading);
+        subtitle = findViewById(R.id.subtitle);
+        Button btnCopy = findViewById(R.id.btn_copy);
+        Button btnEdit = findViewById(R.id.btn_edit);
+        Button btnModels = findViewById(R.id.btn_models);
+        Button btnTimeline = findViewById(R.id.btn_timeline);
+        Button btnLogs = findViewById(R.id.btn_logs);
+        assetServer = new WebAssetServer(this);
+        recordings = new RecordingStore(this);
+
+        // Native microphone fallback: chunks are delivered to the page's existing recognition pipeline.
+        nativeMic = new NativeMic(this, new NativeMic.Sink() {
+            @Override
+            public void chunk(final String b64) {
+                mainHandler.post(() -> {
+                    WebView w = webView;
+                    if (w != null) {
+                        w.evaluateJavascript("window.__tinyasrOnNativeMicChunk && window.__tinyasrOnNativeMicChunk('" + b64 + "')", null);
+                    }
+                });
+            }
+
+            @Override
+            public void error(final String message) {
+                DiagLog.e("mic", "native mic reported error: " + message);
+                mainHandler.post(() -> {
+                    WebView w = webView;
+                    if (w != null) {
+                        String quoted = JSONObject.quote("原生录音中断：" + message);
+                        w.evaluateJavascript("window.__tinyasrOnNativeMicError && window.__tinyasrOnNativeMicError(" + quoted + ")", null);
+                    }
+                });
+            }
+        });
+
+        configureWebView();
+        logEnvironmentInfo();
+
+        btnCopy.setOnClickListener(v -> copyTranscript());
+        btnEdit.setOnClickListener(v -> openTextDialog());
+        btnModels.setOnClickListener(v -> showDownloadManagerDialog());
+        btnTimeline.setOnClickListener(v -> showTimelineMenu());
+        btnLogs.setOnClickListener(v -> showMenuDialog());
+
+        loadSettings();
+        DiagLog.i("app", "MainActivity.onCreate done; loading " + WebAssetServer.START_URL);
+        webView.loadUrl(WebAssetServer.START_URL);
+        handleShareIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShareIntent(intent);
+    }
+
+    // ------------------------------------------------------------------ shared audio/video import (ACTION_SEND)
+
+    /**
+     * Handles ACTION_SEND of an audio/video file from another app (file manager, WeChat, etc.).
+     * The content URI is copied into the app cache on a background thread, then handed to the page as
+     * /shared/import so the existing decode + transcribe path runs unchanged.
+     */
+    private void handleShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action)) return;
+        String type = intent.getType();
+        java.util.List<Uri> candidates = new java.util.ArrayList<>();
+        try {
+            Uri extra = null;
+            if (Build.VERSION.SDK_INT >= 33) {
+                android.os.Parcelable p = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+                if (p instanceof Uri) extra = (Uri) p;
+            } else {
+                Object p = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (p instanceof Uri) extra = (Uri) p;
+            }
+            if (extra != null) candidates.add(extra);
+        } catch (Throwable t) {
+            DiagLog.w("share", "cannot read EXTRA_STREAM: " + t);
+        }
+        // Real senders usually attach the content URI to clipData (that is what URI grants cover);
+        // fall back to the intent data as well.
+        try {
+            ClipData clip = intent.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null && !candidates.contains(u)) candidates.add(u);
+                }
+            }
+            Uri data = intent.getData();
+            if (data != null && !candidates.contains(data)) candidates.add(data);
+        } catch (Throwable t) {
+            DiagLog.w("share", "cannot read clipData/data: " + t);
+        }
+        DiagLog.i("share", "ACTION_SEND received: candidates=" + candidates + ", type=" + type);
+        if (candidates.isEmpty()) {
+            toast("没有收到可导入的音频/视频文件");
+            return;
+        }
+        importSharedUri(candidates, type);
+    }
+
+    private void importSharedUri(final java.util.List<Uri> candidates, final String type) {
+        final String mime = (type != null && type.contains("/")) ? type : "application/octet-stream";
+        sharedMime = mime;
+        sharedReady = false;
+        if (assetServer != null) assetServer.setSharedMime(mime);
+        toast("正在导入分享的文件…");
+        ioExecutor.execute(() -> {
+            String displayName = "shared_audio";
+            long copied = 0;
+            Throwable failure = null;
+            Uri used = null;
+            for (Uri candidate : candidates) {
+                try {
+                    copied = copyUriToCache(candidate);
+                    used = candidate;
+                    failure = null;
+                    break;
+                } catch (Throwable t) {
+                    failure = t;
+                    DiagLog.w("share", "cannot read shared uri " + candidate + ": " + t);
+                }
+            }
+            try {
+                if (used == null) throw failure != null ? failure : new IOException("no readable content URI");
+                String name = queryDisplayName(used);
+                if (name != null && !name.trim().isEmpty()) displayName = name.trim();
+                if (copied <= 0) throw new IOException("empty file");
+                sharedName = displayName;
+                sharedReady = true;
+                DiagLog.i("share", "shared file copied: " + displayName + " (" + copied + " bytes, " + mime + ")");
+                final String importedName = displayName;
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        toast("已导入 " + importedName + "，准备转写…");
+                        maybeImportShared();
+                    }
+                });
+            } catch (Throwable t) {
+                DiagLog.e("share", "cannot import shared file: " + t);
+                final String hint = (t instanceof SecurityException)
+                        ? "读取分享文件被系统拒绝，请改用“选择音频/视频…”，或从发送方应用直接分享给 TinyASR"
+                        : String.valueOf(t.getMessage());
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) toast("导入失败：" + hint);
+                });
+            }
+        });
+    }
+
+    /** Copies a content URI into the app cache (bounded); returns the number of bytes copied. */
+    private long copyUriToCache(Uri uri) throws IOException {
+        File dest = new File(getCacheDir(), "shared_import.dat");
+        long copied = 0;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("openInputStream returned null");
+            try (FileOutputStream out = new FileOutputStream(dest, false)) {
+                byte[] buf = new byte[128 * 1024];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    copied += n;
+                    if (copied > MAX_SHARE_BYTES) {
+                        throw new IOException("file larger than " + (MAX_SHARE_BYTES / 1048576) + " MiB");
+                    }
+                    out.write(buf, 0, n);
+                }
+            }
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            dest.delete();
+            throw e;
+        }
+        return copied;
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) return c.getString(idx);
+            }
+        } catch (Throwable ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        if (last == null || last.isEmpty()) return null;
+        int slash = last.lastIndexOf('/');
+        return slash >= 0 ? last.substring(slash + 1) : last;
+    }
+
+    /** Hands the copied shared file to the page once the page has finished loading and the copy is ready. */
+    private void maybeImportShared() {
+        if (!sharedReady || !pageFinished) return;
+        final WebView w = webView;
+        if (w == null) return;
+        sharedReady = false;
+        final String url = "https://" + WebAssetServer.HOST + "/shared/import";
+        final String name = sharedName;
+        final String mime = sharedMime;
+        mainHandler.post(() -> {
+            try {
+                String js = "(function(){ try { if (window.__tinyasrImportSharedFile) window.__tinyasrImportSharedFile("
+                        + JSONObject.quote(url) + "," + JSONObject.quote(name) + "," + JSONObject.quote(mime)
+                        + "); } catch (e) {} })()";
+                w.evaluateJavascript(js, null);
+                DiagLog.i("share", "handed shared file to page: " + name);
+            } catch (Throwable t) {
+                DiagLog.w("share", "cannot hand shared file to page: " + t);
+            }
+        });
+    }
+
+    private void installCrashHandler() {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, ex) -> {
+            DiagLog.logSync("ERROR", "crash", "UncaughtException in thread " + thread.getName(), ex);
+            if (previous != null) previous.uncaughtException(thread, ex);
+        });
+    }
+
+    private void logEnvironmentInfo() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            DiagLog.i("app", "TinyASR Android version=" + pi.versionName + " (" + pi.versionCode + "), package=" + getPackageName());
+        } catch (Throwable t) {
+            DiagLog.w("app", "package info failed: " + t);
+        }
+        DiagLog.i("device", "manufacturer=" + Build.MANUFACTURER + ", brand=" + Build.BRAND + ", model=" + Build.MODEL
+                + ", device=" + Build.DEVICE + ", product=" + Build.PRODUCT);
+        DiagLog.i("device", "Android=" + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + "), display=" + Build.DISPLAY
+                + ", characteristics=" + Build.BOOTLOADER);
+        DiagLog.i("device", "fingerprint=" + Build.FINGERPRINT);
+        String[] props = {
+                "ro.build.version.emui", "ro.build.version.harmony", "ro.build.version.harmonyos", "ro.build.version.next",
+                "hw_sc.build.platform.version", "ro.build.version.magic", "ro.build.version.magicapi", "ro.miui.ui.version.name",
+                "ro.build.version.oplusrom", "ro.build.version.opporom", "ro.vivo.os.version", "ro.build.version.oneui",
+                "ro.product.manufacturer", "ro.product.model", "ro.product.brand", "ro.build.characteristics",
+                "ro.build.version.release", "ro.build.host"
+        };
+        StringBuilder found = new StringBuilder();
+        for (String key : props) {
+            String value = getSystemProp(key);
+            if (value != null && !value.isEmpty()) found.append(key).append('=').append(value).append("; ");
+        }
+        DiagLog.i("device", "system properties: " + found);
+        try {
+            PackageInfo wp = WebView.getCurrentWebViewPackage();
+            if (wp != null) {
+                DiagLog.i("webview", "provider=" + wp.packageName + ", version=" + wp.versionName + " (" + wp.versionCode + ")");
+            } else {
+                DiagLog.w("webview", "getCurrentWebViewPackage() returned null");
+            }
+        } catch (Throwable t) {
+            DiagLog.w("webview", "WebView package query failed: " + t);
+        }
+        try {
+            DiagLog.i("webview", "userAgent=" + webView.getSettings().getUserAgentString());
+        } catch (Throwable t) {
+            DiagLog.w("webview", "userAgent query failed: " + t);
+        }
+        try {
+            boolean micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+            DiagLog.i("env", "RECORD_AUDIO granted=" + micGranted + ", locale=" + Locale.getDefault()
+                    + ", density=" + getResources().getDisplayMetrics().density
+                    + ", screen=" + getResources().getDisplayMetrics().widthPixels + "x" + getResources().getDisplayMetrics().heightPixels);
+        } catch (Throwable t) {
+            DiagLog.w("env", "permission/locale query failed: " + t);
+        }
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                DiagLog.i("env", "RAM total=" + (mi.totalMem / 1048576) + " MiB, available=" + (mi.availMem / 1048576)
+                        + " MiB, lowMemory=" + mi.lowMemory + ", appLimit=" + (mi.threshold / 1048576) + " MiB threshold");
+            }
+        } catch (Throwable t) {
+            DiagLog.w("env", "memory query failed: " + t);
+        }
+    }
+
+    private static String getSystemProp(String key) {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            Method get = c.getMethod("get", String.class, String.class);
+            Object v = get.invoke(null, key, "");
+            return v == null ? "" : String.valueOf(v);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void setupSystemBars() {
+        boolean dark = isNightMode();
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (!dark) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(dark ? 0 : light, light);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+
+        final View root = findViewById(R.id.root);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int left, top, right, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                left = bars.left;
+                top = bars.top;
+                right = bars.right;
+                bottom = bars.bottom;
+            } else {
+                left = insets.getSystemWindowInsetLeft();
+                top = insets.getSystemWindowInsetTop();
+                right = insets.getSystemWindowInsetRight();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(left, top, right, bottom);
+            return insets;
+        });
+        root.requestApplyInsets();
+    }
+
+    private boolean isNightMode() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void configureWebView() {
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setSaveFormData(false);
+        s.setGeolocationEnabled(false);
+        s.setSafeBrowsingEnabled(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setSupportMultipleWindows(false);
+        s.setLoadWithOverviewMode(false);
+        s.setUseWideViewPort(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setSupportZoom(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 33) {
+            s.setAlgorithmicDarkeningAllowed(false);
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        }
+        try {
+            if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                WebView.setWebContentsDebuggingEnabled(true);
+                DiagLog.i("webview", "debug build: WebContents debugging enabled");
+            }
+        } catch (Throwable ignored) { }
+        webView.setBackgroundColor(getColor(R.color.bg));
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.addJavascriptInterface(new NativeBridge(), "tinyasrAndroid");
+        webView.setWebViewClient(new AssetClient());
+        webView.setWebChromeClient(new ChromeClient());
+    }
+
+    // ------------------------------------------------------------------ WebView clients
+
+    private final class AssetClient extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            try {
+                if (request != null && request.getUrl() != null
+                        && WebAssetServer.START_URL.equals(request.getUrl().toString())) {
+                    trustedPage = true;
+                }
+            } catch (Throwable ignored) { }
+            // handle() serves only the bundled local assets/models and returns 403 for any external host.
+            return assetServer.handle(request);
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            if (uri == null) return false;
+            if (WebAssetServer.HOST.equals(uri.getHost())) return false;
+            String scheme = uri.getScheme();
+            if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                DiagLog.i("page", "open external link: " + uri);
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                } catch (Exception e) {
+                    DiagLog.w("page", "cannot open link: " + e);
+                    toast("无法打开链接：" + uri);
+                }
+            } else {
+                toast("已阻止不支持的链接");
+            }
+            return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            pageFinished = false;
+            trustedPage = url != null && url.startsWith(WebAssetServer.START_URL);
+            DiagLog.i("page", "onPageStarted " + url);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            DiagLog.i("page", "onPageFinished " + url);
+            loadingBar.setVisibility(View.GONE);
+            pageFinished = true;
+            maybeImportShared();
+            maybeShowOnboarding();
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            boolean main = request != null && request.isForMainFrame();
+            DiagLog.e("page", "onReceivedError main=" + main + " code=" + error.getErrorCode()
+                    + " desc=" + error.getDescription() + " url=" + (request == null ? "?" : request.getUrl()));
+            if (main) {
+                loadingBar.setVisibility(View.GONE);
+                toast("页面加载失败，请重新打开应用");
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+            DiagLog.w("page", "onReceivedHttpError status=" + errorResponse.getStatusCode()
+                    + " url=" + (request == null ? "?" : request.getUrl()));
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            DiagLog.e("page", "onRenderProcessGone didCrash=" + detail.didCrash());
+            toast("页面渲染进程已退出，正在重新加载");
+            mainHandler.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed()) recreate();
+            }, 500);
+            return true;
+        }
+    }
+
+    private final class ChromeClient extends WebChromeClient {
+        @Override
+        public void onProgressChanged(WebView view, int newProgress) {
+            loadingBar.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+            if (newProgress == 100) DiagLog.i("page", "progress 100%");
+        }
+
+        @Override
+        public boolean onConsoleMessage(ConsoleMessage m) {
+            if (m != null) {
+                String level = "INFO";
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) level = "ERROR";
+                else if (m.messageLevel() == ConsoleMessage.MessageLevel.WARNING) level = "WARN";
+                DiagLog.fromJs(level, "console", m.message() + " @" + m.sourceId() + ":" + m.lineNumber());
+            }
+            return true;
+        }
+
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            runOnUiThread(() -> handlePermissionRequest(request));
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            DiagLog.w("perm", "onPermissionRequestCanceled; matchesPending=" + (pendingAudioRequest == request));
+            if (pendingAudioRequest == request) pendingAudioRequest = null;
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback,
+                                         FileChooserParams fileChooserParams) {
+            DiagLog.i("ui", "onShowFileChooser");
+            if (pendingFileCallback != null) {
+                pendingFileCallback.onReceiveValue(null);
+                pendingFileCallback = null;
+            }
+            pendingFileCallback = filePathCallback;
+            String[] mimeTypes = new String[]{"audio/*", "video/*"};
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (intent.resolveActivity(getPackageManager()) == null) {
+                // Some trimmed/container systems have no DocumentsUI: fall back to GET_CONTENT.
+                intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            if (intent.resolveActivity(getPackageManager()) == null) {
+                pendingFileCallback = null;
+                DiagLog.w("ui", "no system file picker available for audio/video");
+                toast("未找到系统文件选择器；请从文件管理器/其他应用“分享”音频或视频到 TinyASR");
+                return false;
+            }
+            try {
+                startActivityForResult(Intent.createChooser(intent, "选择音频或视频文件"), REQ_FILE);
+            } catch (Exception e) {
+                DiagLog.w("ui", "file chooser failed: " + e);
+                pendingFileCallback = null;
+                toast("无法打开文件选择器");
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private void handlePermissionRequest(final PermissionRequest request) {
+        boolean wantsAudio = false;
+        StringBuilder res = new StringBuilder();
+        String[] resources = request.getResources();
+        if (resources != null) {
+            for (String r : resources) {
+                res.append(r).append(' ');
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) wantsAudio = true;
+            }
+        }
+        DiagLog.i("perm", "WebView onPermissionRequest resources=[" + res.toString().trim() + "] wantsAudio=" + wantsAudio);
+        if (!wantsAudio) {
+            request.deny();
+            DiagLog.w("perm", "denied: only audio capture is supported");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            DiagLog.i("perm", "RECORD_AUDIO already granted -> grant WebView audio request");
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            return;
+        }
+        if (pendingAudioRequest != null && pendingAudioRequest != request) {
+            try { pendingAudioRequest.deny(); } catch (Exception ignored) { }
+        }
+        // The page retries openMic (raw, then default) on failure, which produces a second WebView
+        // permission request right after the first one was denied. Do not stack a second system
+        // permission dialog on top of our guidance dialog for the same attempt.
+        if (System.currentTimeMillis() - micGuidanceShownAt < MIC_GUIDANCE_SUPPRESS_MS) {
+            try { request.deny(); } catch (Exception ignored) { }
+            DiagLog.i("perm", "suppressed duplicate mic request while permission guidance is showing");
+            return;
+        }
+        pendingAudioRequest = request;
+        DiagLog.i("perm", "requesting runtime RECORD_AUDIO permission");
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO) {
+            PermissionRequest req = pendingAudioRequest;
+            pendingAudioRequest = null;
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            DiagLog.i("perm", "onRequestPermissionsResult RECORD_AUDIO granted=" + granted + ", pendingRequest=" + (req != null));
+            if (req != null) {
+                if (granted) {
+                    req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    req.deny();
+                    showMicPermissionGuidance();
+                }
+            }
+        } else if (requestCode == REQ_NOTIFICATION) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            DiagLog.i("bg", "POST_NOTIFICATIONS granted=" + granted);
+            if (!granted) {
+                toast("未允许通知：后台录音仍在进行，但状态栏不会显示停止按钮（可在系统设置开启通知）");
+            }
+        }
+    }
+
+    /**
+     * Explains why the microphone is needed and offers a direct route to the system settings page when the
+     * permission was denied (or permanently denied: after "don't ask again" no system dialog appears any more).
+     */
+    private void showMicPermissionGuidance() {
+        boolean canAskAgain = true;
+        if (Build.VERSION.SDK_INT >= 23) {
+            canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
+        }
+        final boolean askAgain = canAskAgain;
+        micGuidanceShownAt = System.currentTimeMillis();
+        DiagLog.i("perm", "mic guidance shown; canAskAgain=" + canAskAgain);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("需要麦克风权限")
+                .setMessage("录音转写需要麦克风权限。语音只在本机识别，不会上传。\n\n"
+                        + (askAgain
+                        ? "请选择“重新授权”再允许一次；如果系统不再弹窗，请到系统设置中手动开启。"
+                        : "系统已不再弹出权限窗口（可能选择了“禁止且不再询问”），请到系统设置中手动开启。"))
+                .setPositiveButton(askAgain ? "重新授权" : "去设置", (d, w) -> {
+                    micGuidanceShownAt = 0L;
+                    if (askAgain) {
+                        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                    } else {
+                        openAppSettings();
+                    }
+                })
+                .setNegativeButton("取消", null);
+        if (askAgain) {
+            // Extra escape hatch when the system dialog can still be shown.
+            builder.setNeutralButton("去设置", (d, w) -> {
+                micGuidanceShownAt = 0L;
+                openAppSettings();
+            });
+        }
+        builder.show();
+    }
+
+    private void openAppSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Throwable t) {
+            DiagLog.w("perm", "cannot open app settings: " + t);
+            toast("无法打开系统设置，请手动进入：设置 → 应用 → TinyASR 语音转写 → 权限");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            ValueCallback<Uri[]> callback = pendingFileCallback;
+            pendingFileCallback = null;
+            DiagLog.i("ui", "file chooser result: resultCode=" + resultCode + ", hasData=" + (data != null && data.getData() != null));
+            if (callback != null) {
+                Uri[] result = null;
+                if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                    result = new Uri[]{data.getData()};
+                }
+                callback.onReceiveValue(result);
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    // ------------------------------------------------------------------ transcript / clipboard
+
+    /** Asks the page for its transcript as URL-encoded text (ASCII-safe through evaluateJavascript). */
+    private void fetchTranscript(final TextCallback callback) {
+        webView.evaluateJavascript(
+                "(window.__tinyasrGetTextEncoded ? window.__tinyasrGetTextEncoded() : '')",
+                value -> {
+                    String text = "";
+                    try {
+                        if (value != null && !"null".equals(value) && value.length() >= 2
+                                && value.startsWith("\"") && value.endsWith("\"")) {
+                            String inner = value.substring(1, value.length() - 1);
+                            text = URLDecoder.decode(inner, "UTF-8");
+                        }
+                    } catch (Exception e) {
+                        text = "";
+                    }
+                    callback.onText(text);
+                });
+    }
+
+    private void copyTranscript() {
+        fetchTranscript(text -> {
+            if (text == null || text.trim().isEmpty()) {
+                DiagLog.i("ui", "copy transcript: empty");
+                toast("暂无可复制的转写内容，请先录音或选择音频转写");
+                return;
+            }
+            copyToClipboard(text, "转写文字");
+        });
+    }
+
+    private void copyToClipboard(String text, String label) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            DiagLog.w("ui", "clipboard service unavailable");
+            toast("系统剪贴板不可用");
+            return;
+        }
+        ClipData clip = ClipData.newPlainText("TinyASR " + label, text);
+        if (!"诊断日志".equals(label) && Build.VERSION.SDK_INT >= 33) {
+            try {
+                PersistableBundle extras = new PersistableBundle();
+                extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+                clip.getDescription().setExtras(extras);
+            } catch (Throwable ignored) { }
+        }
+        cm.setPrimaryClip(clip);
+        DiagLog.i("ui", "copied " + label + " to clipboard (" + text.length() + " chars)");
+        toast("已复制" + label + "（" + text.length() + " 字符）");
+    }
+
+    private String readClipboard() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) return "";
+        ClipData clip = cm.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return "";
+        CharSequence cs = clip.getItemAt(0).coerceToText(this);
+        return cs == null ? "" : cs.toString();
+    }
+
+    private void openTextDialog() {
+        fetchTranscript(initial -> {
+            DiagLog.i("ui", "edit dialog opened; initialChars=" + (initial == null ? 0 : initial.length()));
+            final EditText et = new EditText(this);
+            et.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            et.setMinLines(8);
+            et.setMaxLines(14);
+            et.setGravity(Gravity.TOP | Gravity.START);
+            et.setHorizontallyScrolling(false);
+            et.setVerticalScrollBarEnabled(true);
+            et.setMovementMethod(new ScrollingMovementMethod());
+            et.setTextSize(16f);
+            et.setText(initial == null ? "" : initial);
+            et.setSelection(et.getText().length());
+            et.setHint("这里显示当前转写结果；可以编辑，也可以长按或点“粘贴”加入剪贴板文字…");
+
+            int pad = dp(20);
+            FrameLayout box = new FrameLayout(this);
+            box.setPadding(pad, dp(8), pad, 0);
+            box.addView(et, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            final AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("编辑 / 粘贴文本")
+                    .setView(box)
+                    .setPositiveButton("复制全部", null)
+                    .setNeutralButton("粘贴", null)
+                    .setNegativeButton("关闭", null)
+                    .create();
+            dialog.setOnShowListener(d -> {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                    String t = et.getText().toString();
+                    if (t.trim().isEmpty()) {
+                        toast("文本为空，没有可复制的内容");
+                    } else {
+                        copyToClipboard(t, "文本");
+                    }
+                });
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                    String clip = readClipboard();
+                    if (clip.isEmpty()) {
+                        DiagLog.i("ui", "paste: clipboard empty");
+                        toast("剪贴板为空");
+                        return;
+                    }
+                    int start = Math.max(0, et.getSelectionStart());
+                    int end = Math.max(0, et.getSelectionEnd());
+                    if (start > end) { int tmp = start; start = end; end = tmp; }
+                    et.getText().replace(start, end, clip);
+                    et.setSelection(start + clip.length());
+                    DiagLog.i("ui", "pasted clipboard into editor (" + clip.length() + " chars)");
+                });
+            });
+            dialog.show();
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ model cache dialog
+
+    // ------------------------------------------------------------------ download manager (v1.3.0)
+
+    /**
+     * Live download/cache manager: per-file state (downloading / done / failed / cancelled), progress,
+     * cancel, per-item delete, cache quota and the "Wi-Fi only" switch. Refreshes itself while open.
+     */
+    private void showDownloadManagerDialog() {
+        DiagLog.i("ui", "download manager opened");
+        final ScrollView sv = new ScrollView(this);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(14);
+        list.setPadding(pad, dp(6), pad, dp(6));
+        sv.addView(list, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min(dp(360), getResources().getDisplayMetrics().heightPixels * 46 / 100)));
+
+        final TextView summary = new TextView(this);
+        summary.setTextSize(12f);
+        summary.setTextColor(getColor(R.color.muted));
+        summary.setPadding(pad, dp(4), pad, dp(2));
+        box.addView(summary);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(6), dp(6), dp(6), 0);
+        final Button bWifi = dialogButton(AppSettings.wifiOnly(this) ? "仅 Wi‑Fi：开" : "仅 Wi‑Fi：关");
+        final Button bQuota = dialogButton("限额 " + quotaLabel());
+        final Button bClear = dialogButton("清除全部");
+        for (Button b : new Button[]{bWifi, bQuota, bClear}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            b.setTextSize(12f);
+            row.addView(b, lp);
+        }
+        box.addView(row);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("下载与缓存")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .create();
+
+        final Runnable[] refresh = new Runnable[1];
+        // Rebuild only when the snapshot changes: avoids flicker, keeps the UI idle when nothing moves
+        // (also keeps accessibility/automation services able to settle), and cuts the polling cost.
+        final String[] lastSignature = {""};
+        refresh[0] = () -> {
+            if (!dialog.isShowing()) return;
+            java.util.List<WebAssetServer.DlState> states = assetServer.downloadStates();
+            java.util.List<File> cached = assetServer.cachedFiles();
+            long totalCached = assetServer.totalCachedBytes();
+            StringBuilder sig = new StringBuilder();
+            for (WebAssetServer.DlState st : states) {
+                sig.append(st.name).append(':').append(st.status).append(':').append(st.got)
+                        .append(':').append(st.error).append(';');
+            }
+            for (File f : cached) sig.append(f.getName()).append(':').append(f.length()).append(';');
+            sig.append(totalCached).append('/').append(AppSettings.cacheQuotaMb(this))
+                    .append('/').append(AppSettings.wifiOnly(this));
+            String signature = sig.toString();
+            if (!signature.equals(lastSignature[0])) {
+                lastSignature[0] = signature;
+                list.removeAllViews();
+                populateDownloadManager(list, states, cached, totalCached, refresh, dialog);
+            }
+
+            int quotaMb = AppSettings.cacheQuotaMb(this);
+            summary.setText(String.format(Locale.US, "已用 %.2f MiB%s · 仅 Wi‑Fi 下载：%s",
+                    totalCached / 1048576.0,
+                    quotaMb > 0 ? String.format(Locale.US, " / 上限 %d MiB", quotaMb) : "（不限）",
+                    AppSettings.wifiOnly(this) ? "开" : "关"));
+            mainHandler.postDelayed(refresh[0], 800);
+        };
+
+        bWifi.setOnClickListener(v -> {
+            boolean next = !AppSettings.wifiOnly(this);
+            AppSettings.setWifiOnly(this, next);
+            bWifi.setText(next ? "仅 Wi‑Fi：开" : "仅 Wi‑Fi：关");
+            DiagLog.i("ui", "wifi-only downloads = " + next);
+            toast(next ? "已开启仅 Wi‑Fi 下载（移动网络下不下载模型）" : "已允许移动网络下载模型");
+            refresh[0].run();
+        });
+        bQuota.setOnClickListener(v -> showQuotaChooser(bQuota, refresh));
+        bClear.setOnClickListener(v -> {
+            dialog.dismiss();
+            confirmClearModels();
+        });
+
+        dialog.setOnDismissListener(d -> DiagLog.i("ui", "download manager closed"));
+        dialog.show();
+        refresh[0].run();
+    }
+
+
+    private void populateDownloadManager(LinearLayout list, java.util.List<WebAssetServer.DlState> states,
+                                         java.util.List<File> cached, long totalCached,
+                                         final Runnable[] refresh, final AlertDialog dialog) {
+            if (states.isEmpty() && cached.isEmpty()) {
+                list.addView(rowText("尚未下载任何模型。首次录音或选择语言时会自动下载所需组件与语言包。"));
+            }
+            for (WebAssetServer.DlState st : states) {
+                if (st.status == WebAssetServer.DlState.DONE && !assetServer.isDownloading(st.name)) continue;
+                LinearLayout item = new LinearLayout(this);
+                item.setOrientation(LinearLayout.HORIZONTAL);
+                item.setPadding(0, dp(4), 0, dp(4));
+                TextView tv = new TextView(this);
+                String pct = st.total > 0 ? String.format(Locale.US, " %.1f/%.1f MiB", st.got / 1048576.0, st.total / 1048576.0) : "";
+                tv.setText(st.name + "\n" + st.statusText() + pct + (st.host.isEmpty() ? "" : " · " + st.host)
+                        + (st.error.isEmpty() ? "" : "\n" + st.error));
+                tv.setTextSize(12f);
+                tv.setTextColor(getColor(R.color.text));
+                item.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                if (assetServer.isDownloading(st.name)) {
+                    Button cancel = dialogButton("取消");
+                    cancel.setTextSize(12f);
+                    cancel.setOnClickListener(v -> {
+                        assetServer.cancelDownload(st.name);
+                        toast("已取消下载：" + st.name);
+                        refresh[0].run();
+                    });
+                    item.addView(cancel);
+                }
+                list.addView(item);
+            }
+            if (!cached.isEmpty()) {
+                list.addView(rowText("已缓存（点条目可删除）："));
+                for (File f : cached) {
+                    Button b = dialogButton(f.getName() + "   " + String.format(Locale.US, "%.2f MiB", f.length() / 1048576.0));
+                    b.setTextSize(12f);
+                    b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.setMargins(0, dp(2), 0, dp(2));
+                    b.setLayoutParams(lp);
+                    b.setOnClickListener(v -> confirmDeleteCached(f.getName()));
+                    list.addView(b);
+                }
+            }
+    }
+
+    private TextView rowText(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(12f);
+        tv.setTextColor(getColor(R.color.muted));
+        tv.setPadding(0, dp(6), 0, dp(2));
+        return tv;
+    }
+
+    private String quotaLabel() {
+        int mb = AppSettings.cacheQuotaMb(this);
+        return mb > 0 ? mb + " MiB" : "不限";
+    }
+
+    private void showQuotaChooser(final Button bQuota, final Runnable[] refresh) {
+        final int[] options = {0, 60, 150, 300, 600, 1200};
+        String[] labels = new String[options.length];
+        for (int i = 0; i < options.length; i++) {
+            labels[i] = options[i] == 0 ? "不限制（全部 38 个语言包约 1.26 GiB）"
+                    : String.format(Locale.US, "上限 %d MiB（超出后自动淘汰最久未用）", options[i]);
+        }
+        int checked = 0;
+        int cur = AppSettings.cacheQuotaMb(this);
+        for (int i = 0; i < options.length; i++) if (options[i] == cur) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle("缓存容量上限")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    AppSettings.setCacheQuotaMb(this, options[which]);
+                    DiagLog.i("ui", "cache quota set to " + options[which] + " MiB");
+                    bQuota.setText("限额 " + quotaLabel());
+                    toast("已设置缓存上限：" + quotaLabel());
+                    d.dismiss();
+                    if (refresh != null && refresh[0] != null) refresh[0].run();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmDeleteCached(final String name) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除缓存的模型？")
+                .setMessage(name + "\n\n删除后如需使用该语言/组件需重新下载。")
+                .setPositiveButton("删除", (d, w) -> {
+                    long freed = assetServer.deleteCached(name);
+                    DiagLog.i("ui", "deleted cached file " + name + ", freed=" + freed);
+                    toast(freed > 0 ? "已删除 " + name + "（释放 " + String.format(Locale.US, "%.2f", freed / 1048576.0) + " MiB）"
+                            : "未删除（可能在下载中）");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------ first-run onboarding (v1.3.0)
+
+    private void maybeShowOnboarding() {
+        if (AppSettings.onboardingDone(this)) return;
+        DiagLog.i("ui", "showing first-run onboarding");
+        new AlertDialog.Builder(this)
+                .setTitle("欢迎使用 TinyASR 语音转写")
+                .setMessage("三步即可开始（全部在本机完成，音频与文字不上传）：\n\n"
+                        + "① 准备模型：首次使用会自动下载基础组件（约 6.2 MiB），并在首次录音时按语言下载语言包（30–38 MiB）。\n"
+                        + "② 允许麦克风：点击“开始录音”时按提示允许；拒绝后可从“菜单 → 录音设置”旁的权限引导重新授权。\n"
+                        + "③ 开始使用：默认识别语言为“自动检测（推荐）”；停止后可“复制转写”或“编辑 / 粘贴”。\n\n"
+                        + "小贴士：切到后台默认停止录音（可在“菜单 → 录音设置”改为继续录音）；\n"
+                        + "其他应用的音频/视频可直接“分享”到本应用转写；\n"
+                        + "版本更新与功能清单见“菜单 → 功能与更新”。")
+                .setPositiveButton("知道了", (d, w) -> {
+                    AppSettings.setOnboardingDone(this);
+                    DiagLog.i("ui", "onboarding dismissed");
+                })
+                .setNeutralButton("查看功能清单", (d, w) -> {
+                    AppSettings.setOnboardingDone(this);
+                    showFeatureListDialog();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void showModelsDialog() {
+        final List<File> files = assetServer.cachedFiles();
+        long total = 0;
+        StringBuilder sb = new StringBuilder();
+        if (files.isEmpty()) {
+            sb.append("尚未下载任何模型或组件。\n\n")
+              .append("本应用安装包不内置模型：首次录音、选择语言或自动检测语种时，会按需下载需要的组件（VAD、语种识别、分段模型）和对应语言包，并缓存到应用私有目录，之后即可离线使用。\n\n")
+              .append("下载源：官方 Hugging Face 仓库（优先国内镜像 hf-mirror.com），失败时自动回退到其他官方源。");
+        } else {
+            for (File f : files) {
+                total += f.length();
+                sb.append("• ").append(f.getName()).append("   ")
+                  .append(String.format(Locale.US, "%.2f MiB", f.length() / 1048576.0)).append("\n");
+            }
+            sb.append("\n合计：").append(String.format(Locale.US, "%.2f MiB", total / 1048576.0)).append("（").append(files.size()).append(" 个文件）\n\n")
+              .append("以上文件位于应用私有存储。清除后下次使用会重新自动下载；当前页面已加载到内存的模型不受影响。");
+        }
+        DiagLog.i("ui", "model cache dialog: files=" + files.size() + ", totalBytes=" + total);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("模型缓存")
+                .setMessage(sb.toString())
+                .setNegativeButton("关闭", null);
+        if (!files.isEmpty()) {
+            b.setPositiveButton("清除全部", (d, w) -> confirmClearModels());
+        }
+        b.show();
+    }
+
+    private void confirmClearModels() {
+        new AlertDialog.Builder(this)
+                .setTitle("清除已下载的模型？")
+                .setMessage("清除后，下次录音或切换语言时需要重新联网下载。")
+                .setPositiveButton("确定清除", (d, w) -> {
+                    long freed = assetServer.clearCache();
+                    DiagLog.i("ui", "model cache cleared; freedBytes=" + freed);
+                    toast("已清除模型缓存，释放 " + String.format(Locale.US, "%.2f", freed / 1048576.0) + " MiB");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------ recording library (v1.4.0)
+
+    private static final int WAV_CHUNK_BYTES = 512 * 1024;
+
+    /** Result of asking the page for its in-memory recording. */
+    private static final class WavInfo {
+        int samples;
+        int seconds;
+        String lang = "";
+    }
+
+    /** Menu → 录音文件：list saved recordings with per-item actions. */
+    private void showRecordingsDialog() {
+        final java.util.List<RecordingStore.Recording> list = recordings.list();
+        DiagLog.i("rec", "recording library opened; files=" + list.size() + ", totalBytes=" + recordings.totalBytes());
+        String title = "录音文件" + (list.isEmpty() ? "" : "（" + list.size() + "）");
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(title);
+        if (list.isEmpty()) {
+            b.setMessage("还没有保存的录音。\n\n录音结束后点“保存本次录音”即可存为 WAV（" + recordings.dir().getAbsolutePath() + "）。\n"
+                    + "也可以在“录制与后台设置”里开启“录音结束后自动保存”。");
+            b.setPositiveButton("保存本次录音", (d, w) -> saveCurrentRecording());
+            b.setNegativeButton("关闭", null);
+            b.show();
+            return;
+        }
+        final String[] items = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            RecordingStore.Recording r = list.get(i);
+            items[i] = r.displayName + "\n" + RecordingNaming.formatDuration(r.durationSec) + " · "
+                    + r.sizeLabel() + (r.lang.isEmpty() ? "" : " · " + r.lang)
+                    + (r.hasTimeline ? " · 含转写/时间轴" : (r.hasTranscript ? " · 含转写" : ""))
+                    + (r.revisions.size() > 1 ? " · " + r.revisions.size() + " 个版本" : "");
+        }
+        b.setItems(items, (d, which) -> showRecordingActions(list.get(which)));
+        b.setNeutralButton("保存本次录音", (d, w) -> saveCurrentRecording());
+        b.setPositiveButton("清理", (d, w) -> confirmPruneRecordings());
+        b.setNegativeButton("关闭", null);
+        b.show();
+    }
+
+    private void showRecordingActions(final RecordingStore.Recording r) {
+        final ArrayList<String> list = new ArrayList<>();
+        list.add("播放 / 时间轴");
+        list.add("重新转写（WAV）");
+        if (!r.revisions.isEmpty()) list.add("转写版本（" + r.revisions.size() + "）");
+        list.add("分享录音（WAV）");
+        list.add("分享转写文本（.txt）");
+        if (r.hasTimeline) list.add("导出字幕（SRT / VTT）");
+        list.add("导出到“音乐/TinyASR”");
+        list.add("重命名");
+        list.add("删除");
+        final String[] actions = list.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle(r.displayName)
+                .setItems(actions, (d, which) -> {
+                    String a = actions[which];
+                    if ("播放 / 时间轴".equals(a)) playRecording(r);
+                    else if ("重新转写（WAV）".equals(a)) startRetranscription(r);
+                    else if (a.startsWith("转写版本（")) showRecordingRevisions(r);
+                    else if ("分享录音（WAV）".equals(a)) shareRecording(r, false);
+                    else if ("分享转写文本（.txt）".equals(a)) shareRecording(r, true);
+                    else if ("导出字幕（SRT / VTT）".equals(a)) {
+                        if (r.hasTimeline) showRecordingSubtitleChooser(r);
+                        else toast("该录音没有时间轴数据（旧版本保存的录音不含此数据）");
+                    }
+                    else if ("导出到“音乐/TinyASR”".equals(a)) exportRecording(r);
+                    else if ("重命名".equals(a)) renameRecording(r);
+                    else if ("删除".equals(a)) confirmDeleteRecording(r);
+                })
+                .setNegativeButton("返回", (d, w) -> showRecordingsDialog())
+                .show();
+    }
+
+
+    // ------------------------------------------------------------------ transcript revisions / re-transcription (v1.5.0)
+
+    /** Confirms and starts re-transcribing a saved WAV with the page's current language/model settings. */
+    private void startRetranscription(final RecordingStore.Recording r) {
+        if (recordingActive || (nativeMic != null && nativeMic.isRunning())) {
+            toast("请先停止当前录音，再重新转写");
+            return;
+        }
+        if (retranscribing) {
+            toast("正在重新转写，请稍候…");
+            return;
+        }
+        if (r == null || r.wav == null || !r.wav.isFile()) {
+            toast("找不到该录音的 WAV 文件，无法重新转写");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("重新转写该录音？")
+                .setMessage("将用当前页面的语言/模型设置，在本机重新识别这段 WAV。\n\n"
+                        + "当前页面上的转写结果会被替换；识别结果会作为新的转写版本保存，旧版本与音频保留。")
+                .setPositiveButton("开始重新转写", (d, w) -> beginRetranscription(r))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void beginRetranscription(final RecordingStore.Recording r) {
+        if (retranscribing || isFinishing() || isDestroyed()) return;
+        if (webView == null) {
+            toast("页面尚未就绪，请稍后重试");
+            return;
+        }
+        retranscribing = true;
+        final AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle("正在重新转写")
+                .setMessage("正在本机重新识别该录音…\n完成后会添加为新的转写版本（保留旧版本与音频）。")
+                .setCancelable(false)
+                .create();
+        retranscriptionProgress = progress;
+        try {
+            progress.show();
+        } catch (Throwable t) {
+            retranscribing = false;
+            retranscriptionProgress = null;
+            toast("无法显示进度窗口，请稍后重试");
+            return;
+        }
+        final long startedAt = System.currentTimeMillis();
+        ioExecutor.execute(() -> {
+            String err = null;
+            long copied = 0;
+            try {
+                File tmp = new File(getCacheDir(), "shared_import.dat");
+                copied = copyFile(r.wav, tmp);
+            } catch (Throwable t) {
+                err = String.valueOf(t.getMessage());
+            }
+            final String copyError = err;
+            final long bytes = copied;
+            mainHandler.post(() -> {
+                if (!retranscribing || progress != retranscriptionProgress) return;
+                if (isFinishing() || isDestroyed() || webView == null) {
+                    finishRetranscription(progress);
+                    return;
+                }
+                if (copyError != null) {
+                    DiagLog.w("rec", "retranscription copy failed for " + r.wav.getName() + ": " + copyError);
+                    finishRetranscription(progress);
+                    showRetranscriptionError("无法读取该录音的 WAV 文件：" + copyError + "\n旧版本未被修改。");
+                    return;
+                }
+                if (assetServer != null) assetServer.setSharedMime("audio/wav");
+                DiagLog.i("rec", "retranscription started; file=" + r.wav.getName() + ", bytes=" + bytes);
+                String js = "(function(){ try {"
+                        + " window.__tinyasrLastTranscription = { state: 'busy', lang: '', text: '', timeline: null, error: '' };"
+                        + " if (window.__tinyasrImportSharedFile) window.__tinyasrImportSharedFile('https://" + WebAssetServer.HOST + "/shared/import', "
+                        + JSONObject.quote(r.wav.getName()) + ", 'audio/wav');"
+                        + " return 'ok'; } catch (e) { return 'error'; } })()";
+                webView.evaluateJavascript(js, null);
+                mainHandler.postDelayed(() -> pollRetranscription(r, progress, startedAt), 300);
+            });
+        });
+    }
+
+    /** Polls the page's last file-transcription state until it reports done/error or times out. */
+    private void pollRetranscription(final RecordingStore.Recording r, final AlertDialog progress, final long startedAt) {
+        if (!retranscribing || progress != retranscriptionProgress) return;
+        if (isFinishing() || isDestroyed() || webView == null) {
+            finishRetranscription(progress);
+            return;
+        }
+        if (System.currentTimeMillis() - startedAt > RETRANSCRIBE_TIMEOUT_MS) {
+            failRetranscription(r, progress, "重新转写超时（180 秒），请重试。\n旧版本未被修改。");
+            return;
+        }
+        webView.evaluateJavascript(
+                "(window.__tinyasrGetLastTranscriptionEncoded ? window.__tinyasrGetLastTranscriptionEncoded() : '')",
+                value -> {
+                    if (!retranscribing || progress != retranscriptionProgress) return;
+                    String json = decodeEncodedPageString(value);
+                    JSONObject o = null;
+                    if (json != null && !json.trim().isEmpty()) {
+                        try { o = new JSONObject(json); } catch (Throwable ignored) { }
+                    }
+                    String state = o == null ? "" : o.optString("state", "");
+                    if ("done".equals(state)) {
+                        handleRetranscriptionDone(r, progress, o);
+                    } else if ("error".equals(state)) {
+                        String err = o.optString("error", "");
+                        failRetranscription(r, progress, "识别失败：" + (err == null || err.trim().isEmpty() ? "未知错误" : err)
+                                + "\n旧版本未被修改。");
+                    } else {
+                        mainHandler.postDelayed(() -> pollRetranscription(r, progress, startedAt), 300);
+                    }
+                });
+    }
+
+    private void handleRetranscriptionDone(RecordingStore.Recording r, AlertDialog progress, JSONObject o) {
+        String text = o.optString("text", "");
+        String lang = o.optString("lang", "");
+        JSONArray flat = new JSONArray();
+        try {
+            JSONObject tl = o.optJSONObject("timeline");
+            JSONArray ps = tl == null ? null : tl.optJSONArray("paragraphs");
+            if (ps != null) {
+                for (int i = 0; i < ps.length() && flat.length() < RecordingStore.MAX_SEGMENTS; i++) {
+                    JSONObject p = ps.optJSONObject(i);
+                    JSONArray segs = p == null ? null : p.optJSONArray("segments");
+                    if (segs == null) continue;
+                    for (int j = 0; j < segs.length() && flat.length() < RecordingStore.MAX_SEGMENTS; j++) {
+                        JSONObject seg = segs.optJSONObject(j);
+                        if (seg == null) continue;
+                        String st = seg.optString("text", "");
+                        if (st.trim().isEmpty()) continue;
+                        JSONObject item = new JSONObject();
+                        item.put("startMs", seg.optLong("startMs", 0));
+                        item.put("endMs", seg.optLong("endMs", 0));
+                        item.put("text", st);
+                        flat.put(item);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            DiagLog.w("rec", "cannot flatten retranscription timeline: " + t);
+        }
+        boolean hasText = text != null && !text.trim().isEmpty();
+        if (!hasText && flat.length() == 0) {
+            DiagLog.w("rec", "retranscription produced no text; file=" + r.wav.getName() + ", lang=" + lang);
+            finishRetranscription(progress);
+            showRetranscriptionError("没有识别到文字（录音可能为静音，或模型未就绪）。\n旧版本未被修改。");
+            return;
+        }
+        String segmentsJson = flat.length() > 0 ? flat.toString() : null;
+        finishRetranscription(progress);
+        boolean ok = recordings.addRevision(r, "retranscribe", lang, text, segmentsJson);
+        if (!ok) {
+            DiagLog.w("rec", "retranscription save failed; file=" + r.wav.getName());
+            showRetranscriptionError("识别完成，但保存转写版本失败，请查看诊断日志。\n旧版本未被修改。");
+            return;
+        }
+        DiagLog.i("rec", "retranscription saved: file=" + r.wav.getName() + ", lang=" + lang
+                + ", chars=" + (text == null ? 0 : text.length()) + ", segments=" + flat.length());
+        toast("已添加转写版本（" + flat.length() + " 句 / " + (text == null ? 0 : text.length()) + " 字）");
+        showRecordingsDialog();
+    }
+
+    private void failRetranscription(RecordingStore.Recording r, AlertDialog progress, String message) {
+        finishRetranscription(progress);
+        DiagLog.w("rec", "retranscription failed; file=" + (r == null ? "?" : r.wav.getName()) + ", reason=" + message);
+        showRetranscriptionError(message);
+    }
+
+    private void finishRetranscription(AlertDialog progress) {
+        retranscribing = false;
+        if (retranscriptionProgress == progress) retranscriptionProgress = null;
+        try {
+            if (progress != null && progress.isShowing()) progress.dismiss();
+        } catch (Throwable ignored) { }
+    }
+
+    private void showRetranscriptionError(String message) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("重新转写失败")
+                .setMessage(message)
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    /** Lists transcript revisions; tap a non-current one to make it current, or delete all old versions. */
+    private void showRecordingRevisions(final RecordingStore.Recording r) {
+        if (r.revisions.isEmpty()) {
+            toast("该录音还没有转写版本");
+            return;
+        }
+        final java.util.List<RecordingStore.Revision> revs = r.revisions;
+        final int cur = r.currentRevision;
+        final boolean more = revs.size() > 1;
+        final String[] items = new String[revs.size() + (more ? 1 : 0)];
+        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+        for (int i = 0; i < revs.size(); i++) {
+            RecordingStore.Revision rev = revs.get(i);
+            StringBuilder sb = new StringBuilder();
+            sb.append(i == cur ? "● 当前 · " : "○ ");
+            sb.append(fmt.format(new Date(rev.createdAt)));
+            sb.append(" · ").append("retranscribe".equals(rev.source) ? "重新转写" : "录音时转写");
+            if (!rev.lang.isEmpty()) sb.append(" · ").append(rev.lang);
+            sb.append(" · ").append(rev.charCount).append(" 字");
+            if (rev.segmentCount > 0) sb.append(" · ").append(rev.segmentCount).append(" 句");
+            items[i] = sb.toString();
+        }
+        if (more) items[revs.size()] = "删除旧版本（保留当前）";
+        new AlertDialog.Builder(this)
+                .setTitle("转写版本（" + revs.size() + "）· " + r.displayName)
+                .setItems(items, (d, which) -> {
+                    if (more && which == revs.size()) {
+                        confirmDeleteOldRevisions(r);
+                        return;
+                    }
+                    if (which == cur) {
+                        toast("已是当前版本");
+                        return;
+                    }
+                    if (recordings.setCurrentRevision(r, which)) {
+                        DiagLog.i("rec", "revision switched via UI; file=" + r.wav.getName() + ", index=" + which + "/" + revs.size());
+                        toast("已切换到该版本");
+                        showRecordingsDialog();
+                    } else {
+                        toast("切换版本失败，请查看诊断日志");
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void confirmDeleteOldRevisions(final RecordingStore.Recording r) {
+        final int old = Math.max(0, r.revisions.size() - 1);
+        new AlertDialog.Builder(this)
+                .setTitle("删除旧版本？")
+                .setMessage("将删除 " + old + " 个旧转写版本，仅保留当前版本。音频与其他录音不受影响。")
+                .setPositiveButton("删除", (d, w) -> {
+                    int removed = recordings.deleteOldRevisions(r);
+                    if (removed >= 0) {
+                        DiagLog.i("rec", "old revisions deleted via UI; file=" + r.wav.getName() + ", removed=" + removed);
+                        toast("已删除 " + removed + " 个旧版本，仅保留当前版本");
+                        showRecordingsDialog();
+                    } else {
+                        toast("删除旧版本失败，请查看诊断日志");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** Copies a local file, returning the number of bytes written. */
+    private static long copyFile(File src, File dst) throws IOException {
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.isDirectory()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        long total = 0;
+        try (InputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst, false)) {
+            byte[] buf = new byte[128 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+        }
+        return total;
+    }
+
+    /** v1.4.2: built-in player for a saved recording, with timeline rows that seek on click. */
+    private void playRecording(final RecordingStore.Recording r) {
+        if (playerDialog != null) {
+            try { playerDialog.dismiss(); } catch (Throwable ignored) { }
+        }
+        releasePlayer();
+        final java.util.List<SubtitleFormatter.Segment> segs = parseSegments(parseJsonArray(r.segmentsJson));
+        playerSegments.clear();
+        playerSegments.addAll(segs);
+        playerActiveRow = -1;
+        playerDurationMs = Math.max(1000, r.durationSec * 1000);
+
+        int pad = dp(18);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, dp(8), pad, dp(4));
+
+        playerPosition = new TextView(this);
+        playerPosition.setTextColor(getColor(R.color.text));
+        playerPosition.setTextSize(15f);
+        playerPosition.setTypeface(Typeface.MONOSPACE);
+        playerPosition.setText("00:00 / " + SubtitleFormatter.clock(playerDurationMs));
+        root.addView(playerPosition, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        playerSeek = new SeekBar(this);
+        playerSeek.setMax(playerDurationMs);
+        root.addView(playerSeek, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        playerSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                if (player != null) {
+                    try { player.seekTo(progress); } catch (Throwable ignored) { }
+                }
+                updatePlayerPosition(progress);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { playerTracking = true; }
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                playerTracking = false;
+                if (player != null && !player.isPlaying()) startPlayer();
+            }
+        });
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        playerToggle = dialogButton("暂停");
+        playerToggle.setTextSize(14f);
+        playerToggle.setPadding(dp(10), dp(8), dp(10), dp(8));
+        playerToggle.setOnClickListener(v -> togglePlayer());
+        controls.addView(playerToggle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(controls, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (segs.isEmpty()) {
+            TextView hint = new TextView(this);
+            hint.setText("该录音没有保存时间轴（旧版本录音，或录音时没有转写文本）。仍可播放、暂停与拖动进度；有转写后保存的新录音会在此显示逐句时间轴。");
+            hint.setTextSize(13f);
+            hint.setTextColor(getColor(R.color.muted));
+            hint.setPadding(0, dp(10), 0, dp(6));
+            root.addView(hint, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            TextView hint = new TextView(this);
+            hint.setText("时间轴 · 共 " + segs.size() + " 句，点击句子从该处播放");
+            hint.setTextSize(13f);
+            hint.setTextColor(getColor(R.color.muted));
+            hint.setPadding(0, dp(8), 0, dp(4));
+            root.addView(hint, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout rowsBox = new LinearLayout(this);
+            rowsBox.setOrientation(LinearLayout.VERTICAL);
+            for (int i = 0; i < segs.size(); i++) {
+                final int index = i;
+                SubtitleFormatter.Segment s = segs.get(i);
+                final TextView row = new TextView(this);
+                row.setText(SubtitleFormatter.clock(s.startMs) + " – " + SubtitleFormatter.clockEnd(s.startMs, s.endMs)
+                        + "  " + s.text.replace('\n', ' '));
+                row.setTextSize(14f);
+                row.setTextColor(getColor(R.color.text));
+                row.setLineSpacing(0f, 1.15f);
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.setBackgroundResource(R.drawable.bg_btn);
+                row.setOnClickListener(v -> selectPlayerRow(index));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = dp(6);
+                rowsBox.addView(row, lp);
+                playerRows.add(row);
+            }
+            playerScroll = new ScrollView(this);
+            playerScroll.addView(rowsBox);
+            int est = dp(14) + segs.size() * dp(62);
+            int maxH = Math.min(dp(320), getResources().getDisplayMetrics().heightPixels * 36 / 100);
+            root.addView(playerScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.min(maxH, est)));
+        }
+
+        playerDialog = new AlertDialog.Builder(this)
+                .setTitle("播放 · " + r.displayName)
+                .setView(root)
+                .setNegativeButton("关闭", null)
+                .create();
+        playerDialog.setOnDismissListener(d -> {
+            DiagLog.i("rec", "player closed: " + r.wav.getName());
+            releasePlayer();
+        });
+        playerDialog.show();
+        openPlayer(r);
+    }
+
+    private void openPlayer(final RecordingStore.Recording r) {
+        MediaPlayer mp = null;
+        try {
+            mp = new MediaPlayer();
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            mp.setDataSource(this, RecordingProvider.uriFor(this, r.wav));
+            mp.setOnCompletionListener(m -> {
+                playerPlaying = false;
+                if (playerToggle != null) playerToggle.setText("重新播放");
+                updatePlayerPosition(playerDurationMs);
+                if (playerSeek != null) playerSeek.setProgress(playerDurationMs);
+                DiagLog.i("rec", "player completed: " + r.wav.getName());
+            });
+            mp.setOnErrorListener((m, what, extra) -> {
+                DiagLog.w("rec", "player error what=" + what + " extra=" + extra);
+                toast("内置播放器播放失败（" + what + "/" + extra + "）；可导出后用其他应用播放");
+                if (playerDialog != null) playerDialog.dismiss();
+                return true;
+            });
+            mp.prepare();
+            player = mp;
+            int real = mp.getDuration();
+            if (real > 0) {
+                playerDurationMs = real;
+                if (playerSeek != null) playerSeek.setMax(real);
+            }
+            DiagLog.i("rec", "player opened; file=" + r.wav.getName() + ", segments=" + playerSegments.size()
+                    + ", durationMs=" + playerDurationMs + ", via=MediaPlayer");
+            startPlayer();
+        } catch (Throwable t) {
+            if (mp != null && mp != player) {
+                try { mp.release(); } catch (Throwable ignored) { }
+            }
+            DiagLog.e("rec", "built-in player failed for " + r.wav.getName(), t);
+            toast("内置播放器不可用：" + t.getMessage() + "；可导出后用其他应用播放");
+            if (playerDialog != null) playerDialog.dismiss();
+        }
+    }
+
+    private void togglePlayer() {
+        if (player == null) return;
+        boolean playing;
+        try { playing = player.isPlaying(); } catch (Throwable t) { playing = false; }
+        if (playing) {
+            pausePlayer();
+        } else {
+            try {
+                int d = playerDurationMs, pos = player.getCurrentPosition();
+                if (d > 0 && pos >= d - 60) player.seekTo(0);
+            } catch (Throwable ignored) { }
+            startPlayer();
+        }
+    }
+
+    private void startPlayer() {
+        if (player == null) return;
+        try {
+            player.start();
+            playerPlaying = true;
+            if (playerToggle != null) playerToggle.setText("暂停");
+            DiagLog.i("rec", "player playing at " + player.getCurrentPosition() + " ms");
+        } catch (Throwable t) {
+            DiagLog.w("rec", "player start failed: " + t);
+            toast("无法播放：" + t.getMessage());
+            return;
+        }
+        mainHandler.removeCallbacks(playerTick);
+        mainHandler.post(playerTick);
+    }
+
+    private void pausePlayer() {
+        if (player == null) return;
+        try { if (player.isPlaying()) player.pause(); } catch (Throwable ignored) { }
+        playerPlaying = false;
+        if (playerToggle != null) playerToggle.setText("播放");
+        DiagLog.i("rec", "player paused at " + player.getCurrentPosition() + " ms");
+    }
+
+    private void selectPlayerRow(int index) {
+        if (player == null || index < 0 || index >= playerSegments.size()) return;
+        SubtitleFormatter.Segment s = playerSegments.get(index);
+        try {
+            player.seekTo((int) Math.min(Integer.MAX_VALUE, s.startMs));
+            updatePlayerPosition((int) s.startMs);
+            setActivePlayerRow(index);
+            scrollPlayerRow(index);
+            if (!player.isPlaying()) {
+                player.start();
+                playerPlaying = true;
+                if (playerToggle != null) playerToggle.setText("暂停");
+                mainHandler.removeCallbacks(playerTick);
+                mainHandler.post(playerTick);
+            }
+            DiagLog.i("rec", "player seek row=" + index + " at=" + s.startMs + " ms; playing=" + player.isPlaying());
+        } catch (Throwable t) {
+            DiagLog.w("rec", "player seek failed: " + t);
+        }
+    }
+
+    private void updatePlayerPosition(int posMs) {
+        if (playerPosition == null) return;
+        int pos = Math.max(0, Math.min(posMs, playerDurationMs));
+        playerPosition.setText(SubtitleFormatter.clock(pos) + " / " + SubtitleFormatter.clock(playerDurationMs));
+    }
+
+    private final Runnable playerTick = new Runnable() {
+        @Override public void run() {
+            if (player == null || playerDialog == null || !playerDialog.isShowing()) return;
+            try {
+                int pos = player.getCurrentPosition();
+                if (!playerTracking && playerSeek != null) playerSeek.setProgress(Math.min(pos, playerSeek.getMax()));
+                updatePlayerPosition(pos);
+                highlightPlayerRow(pos);
+                if (player.isPlaying()) mainHandler.postDelayed(this, 200);
+            } catch (Throwable t) {
+                DiagLog.w("rec", "player tick failed: " + t);
+            }
+        }
+    };
+
+    private void highlightPlayerRow(int posMs) {
+        if (playerRows.isEmpty()) return;
+        int active = -1;
+        for (int i = 0; i < playerSegments.size(); i++) {
+            if (posMs + 20 >= playerSegments.get(i).startMs) active = i;
+            else break;
+        }
+        setActivePlayerRow(active);
+    }
+
+    private void setActivePlayerRow(int index) {
+        if (index == playerActiveRow) return;
+        if (playerActiveRow >= 0 && playerActiveRow < playerRows.size()) {
+            TextView old = playerRows.get(playerActiveRow);
+            old.setBackgroundResource(R.drawable.bg_btn);
+            old.setTextColor(getColor(R.color.text));
+        }
+        playerActiveRow = index;
+        try { DiagLog.i("rec", "player active row=" + index); } catch (Throwable ignored) { }
+        if (index >= 0 && index < playerRows.size()) {
+            TextView now = playerRows.get(index);
+            now.setBackgroundResource(R.drawable.bg_btn_primary);
+            now.setTextColor(Color.WHITE);
+            if (player != null) {
+                try {
+                    if (player.isPlaying()) scrollPlayerRow(index);
+                } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private void scrollPlayerRow(int index) {
+        if (playerScroll == null || index < 0 || index >= playerRows.size()) return;
+        final TextView row = playerRows.get(index);
+        final ScrollView sv = playerScroll;
+        sv.post(() -> {
+            try { sv.smoothScrollTo(0, Math.max(0, row.getTop() - dp(6))); } catch (Throwable ignored) { }
+        });
+    }
+
+    private void releasePlayer() {
+        mainHandler.removeCallbacks(playerTick);
+        if (player != null) {
+            try { if (player.isPlaying()) player.pause(); } catch (Throwable ignored) { }
+            try { player.release(); } catch (Throwable ignored) { }
+            player = null;
+        }
+        playerPlaying = false;
+        playerTracking = false;
+        playerDialog = null;
+        playerPosition = null;
+        playerToggle = null;
+        playerSeek = null;
+        playerScroll = null;
+        playerRows.clear();
+        playerSegments.clear();
+        playerActiveRow = -1;
+    }
+
+    private void shareRecording(RecordingStore.Recording r, boolean transcript) {
+        try {
+            if (transcript && recordings.transcriptFile(r) == null) {
+                toast("该录音没有保存转写文本");
+                return;
+            }
+            Intent i = recordings.shareIntent(r, transcript);
+            startActivity(Intent.createChooser(i, transcript ? "分享转写文本" : "分享录音"));
+            DiagLog.i("rec", "share recording " + r.wav.getName() + " transcript=" + transcript);
+        } catch (Throwable t) {
+            DiagLog.e("rec", "share failed", t);
+            toast("分享失败：" + t.getMessage());
+        }
+    }
+
+    private void exportRecording(final RecordingStore.Recording r) {
+        toast("正在导出…");
+        ioExecutor.execute(() -> {
+            final String msg = recordings.export(r);
+            mainHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) toast(msg);
+            });
+        });
+    }
+
+    private void renameRecording(final RecordingStore.Recording r) {
+        final EditText et = new EditText(this);
+        et.setText(r.displayName);
+        et.setSelection(et.getText().length());
+        et.setHint("录音名称");
+        new AlertDialog.Builder(this)
+                .setTitle("重命名录音")
+                .setView(et)
+                .setPositiveButton("保存", (d, w) -> {
+                    String name = et.getText().toString();
+                    if (recordings.rename(r, name)) {
+                        toast("已重命名");
+                        showRecordingsDialog();
+                    } else {
+                        toast("名称不能为空");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmDeleteRecording(final RecordingStore.Recording r) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除录音？")
+                .setMessage(r.displayName + "\n" + RecordingNaming.formatDuration(r.durationSec) + " · " + r.sizeLabel()
+                        + "\n\n删除后不可恢复（转写文本若已保存也会一并删除）。")
+                .setPositiveButton("删除", (d, w) -> {
+                    if (recordings.delete(r)) {
+                        toast("已删除");
+                        showRecordingsDialog();
+                    } else {
+                        toast("删除失败");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmPruneRecordings() {
+        final int[] options = {10, 50, 200, 0};
+        String[] labels = {"只保留最近 10 条", "只保留最近 50 条", "只保留最近 200 条", "删除全部录音"};
+        new AlertDialog.Builder(this)
+                .setTitle("清理录音")
+                .setItems(labels, (d, which) -> {
+                    int removed;
+                    if (options[which] == 0) {
+                        removed = 0;
+                        for (RecordingStore.Recording r : recordings.list()) if (recordings.delete(r)) removed++;
+                    } else {
+                        removed = recordings.pruneTo(options[which]);
+                    }
+                    toast("已删除 " + removed + " 条录音");
+                    showRecordingsDialog();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** Asks the page for the in-memory recording and saves it as a WAV file (chunked transfer). */
+    private void saveCurrentRecording() {
+        if (savingRecording) {
+            toast("正在保存，请稍候…");
+            return;
+        }
+        savingRecording = true;
+        toast("正在保存录音…");
+        webView.evaluateJavascript("(window.__tinyasrRecordingMeta ? window.__tinyasrRecordingMeta() : '')", metaJson -> {
+            final WavInfo info = new WavInfo();
+            try {
+                String raw = unquoteJsString(metaJson);
+                JSONObject o = new JSONObject(raw);
+                info.samples = o.optInt("samples", 0);
+                info.seconds = o.optInt("seconds", 0);
+                info.lang = o.optString("lang", "");
+            } catch (Throwable ignored) { }
+            if (info.samples <= 0) {
+                savingRecording = false;
+                toast("当前没有可保存的录音（请先录音）");
+                return;
+            }
+            webView.evaluateJavascript("(window.__tinyasrStartWavPrep ? window.__tinyasrStartWavPrep() : 'unsupported')", r -> {
+                DiagLog.i("rec", "wav prep requested for " + info.samples + " samples (" + info.seconds + " s, "
+                        + info.lang + ")");
+                pollWavReady(info, 0);
+            });
+        });
+    }
+
+    private void pollWavReady(final WavInfo info, final int attempt) {
+        if (attempt > 120) { // ~18 s
+            savingRecording = false;
+            toast("准备录音文件超时，请重试");
+            DiagLog.w("rec", "wav prep timed out");
+            return;
+        }
+        webView.evaluateJavascript("(window.__tinyasrWavStatus ? window.__tinyasrWavStatus() : '')", statusJson -> {
+            String state = "";
+            int size = 0;
+            try {
+                JSONObject o = new JSONObject(unquoteJsString(statusJson));
+                state = o.optString("state", "");
+                size = o.optInt("size", 0);
+            } catch (Throwable ignored) { }
+            if ("ready".equals(state) && size > 0) {
+                pullWavChunks(info, size);
+            } else if ("error".equals(state) || "empty".equals(state) || "unsupported".equals(state)) {
+                savingRecording = false;
+                toast("无法读取录音数据（" + state + "）");
+                DiagLog.w("rec", "wav prep state=" + state);
+            } else {
+                mainHandler.postDelayed(() -> pollWavReady(info, attempt + 1), 150);
+            }
+        });
+    }
+
+    private void pullWavChunks(final WavInfo info, final int totalSize) {
+        ioExecutor.execute(() -> {
+            final File target = recordings.newFile(System.currentTimeMillis(), info.lang, info.seconds);
+            String failure = null;
+            try (java.io.OutputStream out = new java.io.BufferedOutputStream(new java.io.FileOutputStream(target, false), 256 * 1024)) {
+                int offset = 0;
+                while (offset < totalSize) {
+                    final int off = offset;
+                    final int len = Math.min(WAV_CHUNK_BYTES, totalSize - offset);
+                    final String[] holder = new String[1];
+                    final Object lock = new Object();
+                    final boolean[] done = new boolean[1];
+                    webView.post(() -> webView.evaluateJavascript(
+                            "(window.__tinyasrWavChunk ? window.__tinyasrWavChunk(" + off + "," + len + ") : '')",
+                            value -> {
+                                synchronized (lock) {
+                                    holder[0] = value;
+                                    done[0] = true;
+                                    lock.notifyAll();
+                                }
+                            }));
+                    synchronized (lock) {
+                        long deadline = System.currentTimeMillis() + 8000;
+                        while (!done[0]) {
+                            long wait = deadline - System.currentTimeMillis();
+                            if (wait <= 0) break;
+                            try { lock.wait(Math.min(wait, 200)); } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        }
+                    }
+                    if (!done[0]) throw new IOException("chunk timeout at offset " + off);
+                    byte[] bytes = decodeBase64Chunk(holder[0]);
+                    if (bytes == null) throw new IOException("undecodable chunk at offset " + off);
+                    if (bytes.length != len) throw new IOException("chunk size " + bytes.length + " != " + len + " at " + off);
+                    out.write(bytes);
+                    offset += len;
+                }
+            } catch (Throwable t) {
+                failure = String.valueOf(t.getMessage());
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+                DiagLog.e("rec", "saving recording failed", t);
+            }
+            final String err = failure;
+            mainHandler.post(() -> {
+                savingRecording = false;
+                webView.evaluateJavascript("(window.__tinyasrClearWav ? window.__tinyasrClearWav() : '')", null);
+                if (err != null) {
+                    toast("保存录音失败：" + err);
+                    return;
+                }
+                recordings.writeMeta(target, RecordingNaming.buildFileName(System.currentTimeMillis(), info.lang, info.seconds)
+                        .replace(RecordingNaming.EXT, ""), info.lang, info.seconds, currentTranscriptOrNull(),
+                        currentTimelineJsonOrNull());
+                {
+                    final int keep = AppSettings.recordingKeepCount(this);
+                    if (keep > 0) recordings.pruneTo(keep);
+                }
+                DiagLog.i("rec", "recording saved: " + target.getName() + " (" + target.length() + " bytes)");
+                toast("已保存录音：" + RecordingNaming.formatSize(target.length()));
+                showRecordingsDialog();
+            });
+        });
+    }
+
+    /** Reads the finalized transcript (used to embed it in the recording metadata); null when empty. */
+    private String currentTranscriptOrNull() {
+        // fetchTranscript is async; for the metadata we accept the last known plain text if cheaply available.
+        try {
+            final String[] holder = new String[1];
+            final Object lock = new Object();
+            final boolean[] done = new boolean[1];
+            webView.post(() -> webView.evaluateJavascript(
+                    "(window.__tinyasrGetTextEncoded ? window.__tinyasrGetTextEncoded() : '')",
+                    value -> {
+                        synchronized (lock) {
+                            holder[0] = value;
+                            done[0] = true;
+                            lock.notifyAll();
+                        }
+                    }));
+            synchronized (lock) {
+                long deadline = System.currentTimeMillis() + 2000;
+                while (!done[0]) {
+                    long wait = deadline - System.currentTimeMillis();
+                    if (wait <= 0) break;
+                    try { lock.wait(Math.min(wait, 100)); } catch (InterruptedException ie) { break; }
+                }
+            }
+            String encoded = unquoteJsString(holder[0]);
+            if (encoded == null || encoded.isEmpty() || "null".equals(encoded)) return null;
+            String text = java.net.URLDecoder.decode(encoded, "UTF-8");
+            return text.trim().isEmpty() ? null : text;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** The page returns JSON/base64 wrapped in a JS string literal; unwrap and unescape it. */
+    private static String unquoteJsString(String value) {
+        if (value == null || "null".equals(value)) return "";
+        String v = value;
+        if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) {
+            v = v.substring(1, v.length() - 1);
+        }
+        return v.replace("\\\"", "\"").replace("\\\\", "\\").replace("\\n", "\n").replace("\\/", "/");
+    }
+
+    private static byte[] decodeBase64Chunk(String jsValue) {
+        try {
+            String b64 = unquoteJsString(jsValue);
+            if (b64 == null || b64.isEmpty()) return null;
+            return android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Called from the page after a user-stopped recording (auto-save is opt-in). */
+    // ------------------------------------------------------------------ transcript timeline (v1.4.1)
+
+    /** Decodes a page helper that returns encodeURIComponent(JSON). */
+    private static String decodeEncodedPageString(String jsValue) {
+        String encoded = unquoteJsString(jsValue);
+        if (encoded == null || encoded.isEmpty() || "null".equals(encoded)) return "";
+        try {
+            return URLDecoder.decode(encoded, "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** Parses the page timeline JSON: paragraphs, each a list of timed segments. */
+    private static java.util.List<java.util.List<SubtitleFormatter.Segment>> parseTimeline(String json) {
+        java.util.List<java.util.List<SubtitleFormatter.Segment>> out = new java.util.ArrayList<>();
+        try {
+            if (json == null || json.trim().isEmpty()) return out;
+            JSONObject root = new JSONObject(json);
+            JSONArray paras = root.optJSONArray("paragraphs");
+            if (paras == null) return out;
+            for (int i = 0; i < paras.length(); i++) {
+                JSONObject p = paras.optJSONObject(i);
+                if (p == null) continue;
+                java.util.List<SubtitleFormatter.Segment> segs = parseSegments(p.optJSONArray("segments"));
+                if (!segs.isEmpty()) out.add(segs);
+            }
+        } catch (Throwable t) {
+            DiagLog.w("timeline", "cannot parse timeline: " + t);
+        }
+        return out;
+    }
+
+    private static java.util.List<SubtitleFormatter.Segment> parseSegments(JSONArray arr) {
+        java.util.List<SubtitleFormatter.Segment> out = new java.util.ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String text = o.optString("text", "");
+            if (text.trim().isEmpty()) continue;
+            out.add(new SubtitleFormatter.Segment(o.optLong("startMs", 0), o.optLong("endMs", 0), text));
+        }
+        return out;
+    }
+
+    /** Menu → 转写时间轴: copy timestamped text or export SRT/VTT for the current (last) page segment. */
+    private void showTimelineMenu() {
+        webView.evaluateJavascript("(window.__tinyasrGetTimelineEncoded ? window.__tinyasrGetTimelineEncoded() : '')", value -> {
+            final java.util.List<java.util.List<SubtitleFormatter.Segment>> paras =
+                    parseTimeline(decodeEncodedPageString(value));
+            int count = 0;
+            for (java.util.List<SubtitleFormatter.Segment> p : paras) count += p.size();
+            final int total = count;
+            DiagLog.i("timeline", "timeline menu; paragraphs=" + paras.size() + ", segments=" + total);
+            if (total == 0) {
+                toast("还没有可导出的转写时间轴，请先录音或选择音频转写");
+                return;
+            }
+            final java.util.List<SubtitleFormatter.Segment> current = paras.get(paras.size() - 1);
+            String title = "转写时间轴 · " + total + " 句" + (paras.size() > 1 ? " / " + paras.size() + " 个片段" : "");
+            final String[] items = {
+                    "复制带时间轴文本（全部片段）",
+                    "导出 SRT 字幕（当前片段，" + current.size() + " 句）",
+                    "导出 VTT 字幕（当前片段，" + current.size() + " 句）",
+                    "分享字幕…（SRT / VTT 文本或文件）",
+                    "导出全部片段字幕 ZIP（" + paras.size() + " 个片段）",
+                    "导出合并字幕 SRT（按片段顺序累加）"
+            };
+            new AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setItems(items, (d, which) -> {
+                        if (which == 0) {
+                            StringBuilder sb = new StringBuilder();
+                            for (java.util.List<SubtitleFormatter.Segment> p : paras) {
+                                String s = SubtitleFormatter.taggedText(p);
+                                if (s.isEmpty()) continue;
+                                if (sb.length() > 0) sb.append("\n\n");
+                                sb.append(s);
+                            }
+                            if (sb.length() == 0) {
+                                toast("没有可复制的时间轴文本");
+                                return;
+                            }
+                            copyToClipboard(sb.toString(), "带时间轴文本");
+                            DiagLog.i("timeline", "copied timed text; paragraphs=" + paras.size() + ", segments=" + total);
+                        } else if (which == 1 || which == 2) {
+                            exportSubtitle(current, which == 2, null);
+                        } else if (which == 3) {
+                            showSubtitleShareChooser(current, null);
+                        } else if (which == 4) {
+                            exportSubtitleZip(paras);
+                        } else {
+                            exportMergedSrt(paras);
+                        }
+                    })
+                    .setNegativeButton("关闭", null)
+                    .show();
+        });
+    }
+
+    /** Recording library: subtitles for a saved recording, built from the timeline stored in its sidecar. */
+    private void showRecordingSubtitleChooser(final RecordingStore.Recording r) {
+        final java.util.List<SubtitleFormatter.Segment> segs = parseSegments(parseJsonArray(r.segmentsJson));
+        if (segs.isEmpty()) {
+            toast("该录音没有可用的时间轴数据（旧版本保存的录音无此数据）");
+            return;
+        }
+        final String[] items = {
+                "复制带时间轴文本",
+                "导出 SRT 字幕（" + segs.size() + " 句）",
+                "导出 VTT 字幕（" + segs.size() + " 句）",
+                "分享字幕…（SRT / VTT 文本或文件）"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("字幕 · " + r.displayName)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        String s = SubtitleFormatter.taggedText(segs);
+                        if (s.isEmpty()) {
+                            toast("没有可复制的时间轴文本");
+                            return;
+                        }
+                        copyToClipboard(s, "带时间轴文本");
+                        DiagLog.i("timeline", "copied recording timed text; file=" + r.wav.getName()
+                                + ", segments=" + segs.size());
+                    } else if (which == 1 || which == 2) {
+                        exportSubtitle(segs, which == 2, r.displayName);
+                    } else {
+                        showSubtitleShareChooser(segs, r.displayName);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** v1.5.0: choose text or file (.srt/.vtt) sharing for the current subtitle segment list. */
+    private void showSubtitleShareChooser(final java.util.List<SubtitleFormatter.Segment> segs, final String baseName) {
+        final String[] items = {
+                "分享 SRT 字幕文本",
+                "分享 VTT 字幕文本",
+                "分享 SRT 字幕文件（.srt）",
+                "分享 VTT 字幕文件（.vtt）"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("分享字幕" + (baseName == null ? "" : " · " + baseName))
+                .setItems(items, (d, which) -> {
+                    if (which == 0) shareSubtitleText(segs, false, baseName);
+                    else if (which == 1) shareSubtitleText(segs, true, baseName);
+                    else if (which == 2) shareSubtitleFile(segs, false, baseName);
+                    else shareSubtitleFile(segs, true, baseName);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** Writes a temporary .srt/.vtt into cache/subtitles and shares it as a content URI (read-only grant). */
+    private void shareSubtitleFile(final java.util.List<SubtitleFormatter.Segment> segments, final boolean vtt, final String baseName) {
+        final String content = vtt ? SubtitleFormatter.toVtt(segments) : SubtitleFormatter.toSrt(segments);
+        if (content.isEmpty()) {
+            toast("没有可分享的字幕内容");
+            return;
+        }
+        final String name = subtitleFileName(baseName, vtt ? ".vtt" : ".srt");
+        try {
+            final File file = new File(RecordingProvider.subtitleDir(this), name);
+            try (FileOutputStream out = new FileOutputStream(file, false)) {
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+            final Uri uri = RecordingProvider.subtitleUriFor(this, file);
+            final Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType(vtt ? "text/vtt" : "application/x-subrip");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.putExtra(Intent.EXTRA_SUBJECT, name);
+            i.setClipData(ClipData.newRawUri(name, uri));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivity(Intent.createChooser(i, vtt ? "分享 VTT 字幕文件" : "分享 SRT 字幕文件"));
+            } catch (ActivityNotFoundException noApp) {
+                DiagLog.w("timeline", "no app accepts subtitle file share (" + name + "); falling back to text");
+                shareSubtitleText(segments, vtt, baseName);
+                return;
+            }
+            DiagLog.i("timeline", "shared subtitle file: " + name + " (" + content.getBytes(StandardCharsets.UTF_8).length
+                    + " bytes, cues=" + segments.size() + ") path=" + file.getAbsolutePath());
+        } catch (Throwable t) {
+            DiagLog.e("timeline", "share subtitle file failed", t);
+            toast("分享字幕文件失败：" + t.getMessage());
+        }
+    }
+
+    /** Writes one ZIP with part-NN.srt and part-NN.vtt per non-empty paragraph plus a README.txt. */
+    private void exportSubtitleZip(final java.util.List<java.util.List<SubtitleFormatter.Segment>> paras) {
+        int parts = 0;
+        for (java.util.List<SubtitleFormatter.Segment> p : paras) {
+            if (p != null && !p.isEmpty()) parts++;
+        }
+        if (parts == 0) {
+            toast("没有可导出的字幕内容");
+            return;
+        }
+        final String name = "tinyasr-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + "-subtitles.zip";
+        toast("正在导出全部片段字幕…");
+        ioExecutor.execute(() -> {
+            String msg;
+            try {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                ZipOutputStream zos = new ZipOutputStream(bos, StandardCharsets.UTF_8);
+                int idx = 0;
+                int cues = 0;
+                for (java.util.List<SubtitleFormatter.Segment> p : paras) {
+                    if (p == null || p.isEmpty()) continue;
+                    idx++;
+                    String base = String.format(Locale.US, "part-%02d", idx);
+                    putZipEntry(zos, base + ".srt", SubtitleFormatter.toSrt(p));
+                    putZipEntry(zos, base + ".vtt", SubtitleFormatter.toVtt(p));
+                    cues += p.size();
+                }
+                StringBuilder readme = new StringBuilder();
+                readme.append("TinyASR 全部片段字幕包\n\n");
+                readme.append("片段数：").append(idx).append("；字幕条目（句）：").append(cues).append("\n");
+                readme.append("每个非空片段提供 part-NN.srt 与 part-NN.vtt（UTF-8）。\n");
+                readme.append("每个片段的时间从 00:00 开始，与各自的音频对应（未做跨片段合并）。\n");
+                readme.append("如需把多个片段按顺序拼成一条时间轴，请使用应用内“导出合并字幕 SRT”（片段间隔 500 ms）。\n");
+                putZipEntry(zos, "README.txt", readme.toString());
+                zos.close();
+                byte[] data = bos.toByteArray();
+                msg = writePublicBytes(name, "application/zip", data, "字幕包");
+                DiagLog.i("timeline", "subtitle zip " + (msg.startsWith("已导出") ? "ok" : "failed") + ": " + name
+                        + " (" + data.length + " bytes, paragraphs=" + idx + ", cues=" + cues + ") -> " + msg);
+            } catch (Throwable t) {
+                DiagLog.e("timeline", "subtitle zip export failed", t);
+                msg = "导出字幕包失败：" + t.getMessage();
+            }
+            final String outMsg = msg;
+            mainHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) toast(outMsg);
+            });
+        });
+    }
+
+    private static void putZipEntry(ZipOutputStream zos, String name, String text) throws IOException {
+        zos.putNextEntry(new ZipEntry(name));
+        zos.write(text.getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+    }
+
+    /** Merges all page paragraphs into one SRT timeline (each paragraph starts after the previous end + 500 ms). */
+    private void exportMergedSrt(final java.util.List<java.util.List<SubtitleFormatter.Segment>> paras) {
+        final java.util.List<SubtitleFormatter.Segment> merged = SubtitleFormatter.mergeWithOffsets(paras, 500);
+        final String content = SubtitleFormatter.toSrt(merged);
+        if (content.isEmpty()) {
+            toast("没有可合并的字幕内容");
+            return;
+        }
+        final String name = "tinyasr-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + "-merged.srt";
+        toast("正在导出合并字幕…");
+        ioExecutor.execute(() -> {
+            final String msg = writePublicText(name, "application/x-subrip", content);
+            DiagLog.i("timeline", "merged subtitle " + (msg.startsWith("已导出") ? "ok" : "failed") + ": " + name
+                    + " (" + content.getBytes(StandardCharsets.UTF_8).length + " bytes, cues=" + merged.size()
+                    + ", paragraphs=" + paras.size() + ") -> " + msg);
+            mainHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) toast(msg);
+            });
+        });
+    }
+
+    private static JSONArray parseJsonArray(String json) {
+        if (json == null || json.trim().isEmpty()) return null;
+        try {
+            return new JSONArray(json);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Writes subtitle text to Download/TinyASR. baseName is null for page results (timestamped name),
+     * or the recording's display name for library exports.
+     */
+    private void exportSubtitle(final java.util.List<SubtitleFormatter.Segment> segments, final boolean vtt, final String baseName) {
+        final String content = vtt ? SubtitleFormatter.toVtt(segments) : SubtitleFormatter.toSrt(segments);
+        if (content.isEmpty()) {
+            toast("没有可导出的字幕内容");
+            return;
+        }
+        final String mime = vtt ? "text/vtt" : "application/x-subrip";
+        final String name = subtitleFileName(baseName, vtt ? ".vtt" : ".srt");
+        toast("正在导出字幕…");
+        ioExecutor.execute(() -> {
+            final String msg = writePublicText(name, mime, content);
+            DiagLog.i("timeline", "subtitle export " + (msg.startsWith("已导出") ? "ok" : "failed") + ": " + name
+                    + " (" + content.getBytes(StandardCharsets.UTF_8).length + " bytes, cues=" + segments.size() + ") -> " + msg);
+            mainHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) toast(msg);
+            });
+        });
+    }
+
+    private static String subtitleFileName(String baseName, String ext) {
+        String safeBase = (baseName == null || baseName.trim().isEmpty())
+                ? "tinyasr-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date())
+                : RecordingNaming.sanitizeDisplayName(baseName);
+        return (safeBase.isEmpty() ? "tinyasr-" + System.currentTimeMillis() : safeBase) + ext;
+    }
+
+    /** Shares SRT/VTT text through the system share sheet (plain text, no file or permission needed). */
+    private void shareSubtitleText(final java.util.List<SubtitleFormatter.Segment> segments, final boolean vtt, final String baseName) {
+        final String content = vtt ? SubtitleFormatter.toVtt(segments) : SubtitleFormatter.toSrt(segments);
+        if (content.isEmpty()) {
+            toast("没有可分享的字幕内容");
+            return;
+        }
+        final String name = subtitleFileName(baseName, vtt ? ".vtt" : ".srt");
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_SUBJECT, name);
+            i.putExtra(Intent.EXTRA_TEXT, content);
+            startActivity(Intent.createChooser(i, vtt ? "分享 VTT 字幕文本" : "分享 SRT 字幕文本"));
+            DiagLog.i("timeline", "shared subtitle text: " + name + " ("
+                    + content.getBytes(StandardCharsets.UTF_8).length + " bytes, cues=" + segments.size() + ")");
+        } catch (Throwable t) {
+            DiagLog.e("timeline", "share subtitle failed", t);
+            toast("分享字幕失败：" + t.getMessage());
+        }
+    }
+
+    /** Writes text to public Download/TinyASR (MediaStore on API 29+) or the app-specific external Downloads dir. */
+    private String writePublicText(String name, String mime, String text) {
+        return writePublicBytes(name, mime, text.getBytes(StandardCharsets.UTF_8), "字幕");
+    }
+
+    /**
+     * Writes bytes to public Download/TinyASR (MediaStore on API 29+) or the app-specific external Downloads dir.
+     * {@code label} is used in the user-facing success/failure message (e.g. 字幕 / 字幕包).
+     */
+    private String writePublicBytes(String name, String mime, byte[] data, String label) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TinyASR");
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("MediaStore insert returned null");
+                try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new IOException("openOutputStream returned null");
+                    os.write(data);
+                }
+                return "已导出" + label + "：下载/TinyASR/" + name;
+            } catch (Throwable t) {
+                DiagLog.w("timeline", "MediaStore subtitle export failed: " + t);
+            }
+        }
+        try {
+            File base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (base == null) base = new File(getFilesDir(), "subtitles");
+            File dir = new File(base, "TinyASR");
+            if (!dir.isDirectory()) {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+            }
+            File f = new File(dir, name);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                out.write(data);
+            }
+            return "已导出" + label + "：" + f.getAbsolutePath();
+        } catch (Throwable t) {
+            DiagLog.e("timeline", "subtitle export failed", t);
+            return "导出" + label + "失败：" + t.getMessage();
+        }
+    }
+
+    /** The timeline of the current recording (its last page paragraph) as a JSON array, or null. */
+    private String currentTimelineJsonOrNull() {
+        try {
+            final String[] holder = new String[1];
+            final Object lock = new Object();
+            final boolean[] done = new boolean[1];
+            webView.post(() -> webView.evaluateJavascript(
+                    "(window.__tinyasrRecordingTimelineEncoded ? window.__tinyasrRecordingTimelineEncoded() : '')",
+                    value -> {
+                        synchronized (lock) {
+                            holder[0] = value;
+                            done[0] = true;
+                            lock.notifyAll();
+                        }
+                    }));
+            synchronized (lock) {
+                long deadline = System.currentTimeMillis() + 2000;
+                while (!done[0]) {
+                    long wait = deadline - System.currentTimeMillis();
+                    if (wait <= 0) break;
+                    try {
+                        lock.wait(Math.min(wait, 100));
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                }
+            }
+            JSONArray arr = parseJsonArray(decodeEncodedPageString(holder[0]));
+            if (arr == null || arr.length() == 0) return null;
+            return arr.toString();
+        } catch (Throwable t) {
+            DiagLog.w("timeline", "current timeline read failed: " + t);
+            return null;
+        }
+    }
+
+    private void onRecordingFinishedInPage() {
+        if (!AppSettings.autoSaveRecording(this)) {
+            DiagLog.i("rec", "recording finished; auto-save is off");
+            return;
+        }
+        DiagLog.i("rec", "recording finished; auto-save is on -> saving");
+        mainHandler.post(this::saveCurrentRecording);
+    }
+
+    // ------------------------------------------------------------------ diagnostics dialog
+
+    // ------------------------------------------------------------------ settings
+
+    private void loadSettings() {
+        try {
+            bgPolicy = AppSettings.backgroundPolicy(this);
+        } catch (Throwable t) {
+            bgPolicy = AppSettings.BG_STOP;
+        }
+        DiagLog.i("app", "background recording policy = " + bgPolicy
+                + ", wifiOnly=" + AppSettings.wifiOnly(this)
+                + ", cacheQuotaMb=" + AppSettings.cacheQuotaMb(this));
+    }
+
+    private void saveBackgroundPolicy(String policy) {
+        bgPolicy = AppSettings.BG_CONTINUE.equals(policy) ? AppSettings.BG_CONTINUE : AppSettings.BG_STOP;
+        try {
+            getSharedPreferences("settings", MODE_PRIVATE).edit()
+                    .putString(AppSettings.KEY_BG_POLICY, bgPolicy).apply();
+        } catch (Throwable t) {
+            DiagLog.w("app", "cannot save background policy: " + t);
+        }
+        DiagLog.i("app", "background recording policy set to " + bgPolicy);
+    }
+
+    /** Header "菜单": one place for diagnostics, feature/update info, recording settings and licenses. */
+    private void showMenuDialog() {
+        final String[] items = {
+                "功能与更新（版本说明 / 功能清单）",
+                "下载与缓存（进度 / 取消 / 删除 / 限额）",
+                "录音文件（保存 / 播放 / 分享 / 导出 / 删除）",
+                "转写时间轴（复制带时间 / 导出 SRT、VTT）",
+                "录制与后台设置",
+                "诊断日志（查看 / 保存 / 复制）",
+                "开源许可与声明",
+                "隐私政策"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("菜单 · " + getAppVersionName())
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: showFeatureAndUpdateDialog(); break;
+                        case 1: showDownloadManagerDialog(); break;
+                        case 2: showRecordingsDialog(); break;
+                        case 3: showTimelineMenu(); break;
+                        case 4: showRecordingSettingsDialog(); break;
+                        case 5: showLogsDialog(); break;
+                        case 6: showLicenseChooser(); break;
+                        case 7: showTextAssetDialog("隐私政策", "licenses/PRIVACY.md"); break;
+                        default: break;
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    /**
+     * v1.2.1: the changelog is also the app's feature documentation. Shows the current version, a short
+     * feature summary, then lets the user open the bundled CHANGELOG (which is the single source of truth
+     * for both "what the app can do" and "what changed in each version").
+     */
+    private void showFeatureAndUpdateDialog() {
+        DiagLog.i("ui", "feature & update dialog opened");
+        final String[] items = {
+                "版本更新信息（CHANGELOG：各版本新增/修复）",
+                "功能清单（本应用能做什么）",
+                "后台录音说明（切后台暂停还是继续）"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("功能与更新 · " + getAppVersionName())
+                .setItems(items, (d, which) -> {
+                    if (which == 0) showChangelogDialog();
+                    else if (which == 1) showFeatureListDialog();
+                    else showBackgroundBehaviorDocDialog();
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showFeatureListDialog() {
+        String features = "当前版本 " + getAppVersionName() + " 提供：\n\n"
+                + "【语音转写】\n"
+                + "• 实时录音转写：流式出字，停止后完整上下文二次解码\n"
+                + "• 自动检测语言：说话过程中识别语种并自动切换/下载对应语言包\n"
+                + "• 手动选择语言：37 个可选语言包（覆盖 75 种语言及变体）\n"
+                + "• 音频/视频文件转写：系统文件选择器导入，本机解码转写\n"
+                + "• 分享导入：其他应用“分享”音频/视频到本应用即自动转写\n\n"
+                + "【结果使用】\n"
+                + "• 一键复制转写（含段落，Android 13+ 标记为敏感内容）\n"
+                + "• 编辑/粘贴弹窗，可修改后再次复制\n"
+                + "• 结果字数统计、点击文字回放录音位置\n\n"
+                + "【录音文件】\n"
+                + "• 录音可保存为 WAV（默认手动保存；“录音文件设置”可开启停止后自动保存）\n"
+                + "• 录音库：内置播放器（逐句时间轴、点击跳句、高亮当前句）、重新转写已保存 WAV、转写版本（保留最近 10 个，可切换/删除旧版本）、分享 WAV / 转写文本（.txt）、导出到“音乐/TinyASR”、重命名、删除、清理\n"
+                + "• 录音默认只在内存中；只有保存或开启自动保存后才写入应用私有目录，可随时删除\n\n"
+                + "【时间轴与字幕】\n"
+                + "• 转写结果按句显示开始–结束时间，点击时间或文字可从该处回放，播放时高亮当前句并自动滚动\n"
+                + "• 底部“时间轴”或菜单“转写时间轴”：复制带时间轴文本、导出到“下载/TinyASR”、分享 SRT / VTT 字幕文本或文件（.srt/.vtt）\n"
+                + "• 多片段：导出全部片段字幕 ZIP（每片段 SRT+VTT）或按片段顺序累加的合并 SRT\n"
+                + "• 保存的录音同时记录其时间轴与转写版本，可在“录音文件”中内置播放、逐句跳转、重新转写，并导出 / 分享字幕\n\n"
+                + "【体验与隐私】\n"
+                + "• 录音计时与输入电平、深色模式、48dp 触控按钮\n"
+                + "• 音频焦点保护：来电/闹钟/其他应用打断时自动停止\n"
+                + "• 耳机拔出自动停止录音\n"
+                + "• 切后台策略可选：停止录音（默认）或前台服务继续录音\n"
+                + "• 语音识别与转写全部在本机完成，音频与文字不上传\n\n"
+                + "【模型与诊断】\n"
+                + "• APK 不内置模型：按需下载 + 固定版本 + SHA-256 校验 + 缓存复用\n"
+                + "• 模型缓存查看/清除、诊断日志查看/复制/保存/清空\n"
+                + "• 开源许可、第三方组件通知、隐私政策、版本更新信息应用内可查";
+        new AlertDialog.Builder(this)
+                .setTitle("功能清单")
+                .setMessage(features)
+                .setPositiveButton("查看版本更新信息", (d, w) -> showChangelogDialog())
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showBackgroundBehaviorDocDialog() {
+        diagBackgroundBehaviorLog();
+        new AlertDialog.Builder(this)
+                .setTitle("后台录音说明")
+                .setMessage(backgroundBehaviorExplanation())
+                .setPositiveButton("去设置", (d, w) -> showRecordingSettingsDialog())
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private String backgroundBehaviorExplanation() {
+        return "录音（尤其是语音转写）在应用切到后台后如何处理，取决于下面的设置：\n\n"
+                + "【停止录音（默认）】\n"
+                + "• 切到后台/锁屏时立即停止采集并释放麦克风，界面提示“应用进入后台，已停止录音”。\n"
+                + "• 已转写的文字保留；返回应用后点“开始录音”可继续追加，不会重复已有内容。\n"
+                + "• 最省电、隐私风险最低；缺点是不能锁屏后继续录入。\n\n"
+                + "【继续录音（前台服务）】\n"
+                + "• 切到后台后仍继续录音与识别，状态栏显示常驻通知（可一键“停止录音”）。\n"
+                + "• 需要系统允许通知；Android 14+ 使用 microphone 类型前台服务。\n"
+                + "• 更适合长时间录音（会议/讲座）；更耗电，且麦克风处于占用状态。\n\n"
+                + "【自动停止的情况（两种模式都会生效）】\n"
+                + "• 来电、闹钟、其他应用播放音频（音频焦点被抢占）\n"
+                + "• 拔出耳机/音频路由变化\n"
+                + "• 用户手动点“停止”或通知里的“停止录音”\n\n"
+                + "说明：由于 WebView 与原生录音都在本进程内，切后台继续录音必须依赖前台服务；"
+                + "部分定制系统（如鸿蒙/卓易通）可能限制后台麦克风，此时建议使用默认的“停止录音”。\n\n"
+                + "当前设置：" + (AppSettings.BG_CONTINUE.equals(bgPolicy) ? "继续录音（前台服务）" : "停止录音（默认）");
+    }
+
+    private void showRecordingSettingsDialog() {
+        final String[] labels = {
+                "停止录音（默认，切回后点开始录音继续）",
+                "继续录音（前台服务 + 常驻通知，后台持续转写）"
+        };
+        int checked = AppSettings.BG_CONTINUE.equals(bgPolicy) ? 1 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("切到后台时")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    String policy = which == 1 ? AppSettings.BG_CONTINUE : AppSettings.BG_STOP;
+                    saveBackgroundPolicy(policy);
+                    if (AppSettings.BG_CONTINUE.equals(policy)) {
+                        ensureNotificationPermission();
+                    } else {
+                        BackgroundRecordingService.stop(this);
+                    }
+                    toast("已设置：" + labels[which]);
+                    d.dismiss();
+                })
+                .setNeutralButton("录音文件设置", (d, w) -> showRecordingFileSettings())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** v1.4.0: recording-library settings (auto-save + how many to keep). */
+    private void showRecordingFileSettings() {
+        final boolean auto = AppSettings.autoSaveRecording(this);
+        final String[] items = {
+                "录音结束后自动保存：" + (auto ? "开" : "关"),
+                "保留条数：" + (AppSettings.recordingKeepCount(this) == 0
+                        ? "不限" : AppSettings.recordingKeepCount(this) + " 条"),
+                "立即保存本次录音",
+                "打开录音文件列表"
+        };
+        // A vertical list of buttons in a custom view. (An AlertDialog cannot show setMessage and
+        // setItems at the same time: the message replaces the list, which hid these options.)
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(4), pad, dp(4));
+        TextView msg = new TextView(this);
+        msg.setText("默认不自动保存：录音只存在于内存，退出即丢弃。开启后每次停止录音会另存为 WAV（约 32 KB/秒）。");
+        msg.setTextSize(13f);
+        msg.setTextColor(getColor(R.color.text));
+        box.addView(msg, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (int i = 0; i < items.length; i++) {
+            final int which = i;
+            final Button row = new Button(this);
+            row.setText(items[i]);
+            row.setAllCaps(false);
+            row.setTextSize(15f);
+            row.setTextColor(getColor(R.color.text));
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setBackgroundResource(R.drawable.bg_btn);
+            row.setPadding(dp(16), 0, dp(16), 0);
+            row.setOnClickListener(v -> {
+                switch (which) {
+                    case 0:
+                        boolean now = !AppSettings.autoSaveRecording(this);
+                        AppSettings.setAutoSaveRecording(this, now);
+                        DiagLog.i("rec", "auto-save recording = " + now);
+                        toast("录音结束后自动保存：" + (now ? "开" : "关"));
+                        if (holder[0] != null) holder[0].dismiss();
+                        showRecordingFileSettings();
+                        break;
+                    case 1:
+                        if (holder[0] != null) holder[0].dismiss();
+                        showKeepCountChooser();
+                        break;
+                    case 2:
+                        if (holder[0] != null) holder[0].dismiss();
+                        saveCurrentRecording();
+                        break;
+                    default:
+                        if (holder[0] != null) holder[0].dismiss();
+                        showRecordingsDialog();
+                        break;
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            lp.topMargin = dp(6);
+            box.addView(row, lp);
+        }
+        holder[0] = new AlertDialog.Builder(this)
+                .setTitle("录音文件设置")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showKeepCountChooser() {
+        final int[] options = {10, 50, 100, 300, 0};
+        String[] labels = {"保留 10 条", "保留 50 条", "保留 100 条（默认）", "保留 300 条", "不限制"};
+        int checked = 2;
+        int cur = AppSettings.recordingKeepCount(this);
+        for (int i = 0; i < options.length; i++) if (options[i] == cur) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle("保留录音条数")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    AppSettings.setRecordingKeepCount(this, options[which]);
+                    DiagLog.i("rec", "recording keep count = " + options[which]);
+                    d.dismiss();
+                    toast("保留条数已更新");
+                    showRecordingFileSettings();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFICATION);
+            }
+        } catch (Throwable t) {
+            DiagLog.w("bg", "cannot request notification permission: " + t);
+        }
+    }
+
+    private void diagBackgroundBehaviorLog() {
+        DiagLog.i("bg", "behavior doc: policy=" + bgPolicy
+                + ", recordingActive=" + recordingActive
+                + ", nativeMicRunning=" + (nativeMic != null && nativeMic.isRunning())
+                + ", serviceRunning=" + BackgroundRecordingService.running);
+    }
+
+    private void showLogsDialog() {
+        DiagLog.i("ui", "diagnostics dialog opened");
+        final TextView tv = new TextView(this);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(11f);
+        tv.setTextColor(getColor(R.color.text));
+        tv.setTextIsSelectable(true);
+        tv.setHorizontallyScrolling(false);
+        tv.setText("正在读取日志…");
+        int pad = dp(12);
+        tv.setPadding(pad, dp(8), pad, dp(8));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int height = Math.min(dp(430), getResources().getDisplayMetrics().heightPixels * 58 / 100);
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(6), dp(8), dp(6), dp(2));
+        final Button bCopy = dialogButton("复制");
+        final Button bSave = dialogButton("保存");
+        final Button bClear = dialogButton("清空");
+        final Button bAbout = dialogButton("关于");
+        final Button bClose = dialogButton("关闭");
+        for (Button b : new Button[]{bCopy, bSave, bClear, bAbout, bClose}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            b.setTextSize(12f);
+            row.addView(b, lp);
+        }
+        box.addView(row);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("诊断日志")
+                .setView(box)
+                .create();
+
+        // Initial load is done on the I/O executor; the UI thread only receives the finished string.
+        reloadLogsAsync(tv);
+
+        bCopy.setOnClickListener(v -> ioExecutor.execute(() -> {
+            final String cur = DiagLog.readAll();
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                copyToClipboard(cur, "诊断日志");
+                tv.setText(cur);
+            });
+        }));
+        bSave.setOnClickListener(v -> {
+            // The log contains device identifiers / system properties: tell the user before it leaves the app data dir.
+            new AlertDialog.Builder(this)
+                    .setTitle("保存诊断日志？")
+                    .setMessage("日志只用于排查问题，其中的内容包含：\n"
+                            + "• 设备厂商/型号、Android 版本、系统属性（如 EMUI/HarmonyOS）\n"
+                            + "• WebView 版本与 User-Agent、屏幕与内存信息\n"
+                            + "• 权限状态、麦克风尝试、模型下载与校验结果、错误信息\n\n"
+                            + "不包含：转写正文、录音音频、文件内容、位置或联系人。\n\n"
+                            + "保存后会写入“下载/TinyASR/”，请自行决定是否分享给他人。")
+                    .setPositiveButton("保存", (d, w) -> exportLogsAsync(tv))
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        bClear.setOnClickListener(v -> ioExecutor.execute(() -> {
+            DiagLog.clear();
+            DiagLog.i("diag", "log cleared by user");
+            final String logs = DiagLog.readAll();
+            mainHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) tv.setText(logs);
+            });
+        }));
+        bAbout.setOnClickListener(v -> showAboutDialog());
+        bClose.setOnClickListener(v -> dialog.dismiss());
+
+        dialog.show();
+    }
+
+    private void exportLogsAsync(final TextView tv) {
+        Toast.makeText(this, "正在保存日志…", Toast.LENGTH_SHORT).show();
+        ioExecutor.execute(() -> {
+            final String msg = DiagLog.export(MainActivity.this);
+            DiagLog.i("diag", "export result: " + msg);
+            final String logs = DiagLog.readAll();
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                tv.setText(logs);
+            });
+        });
+    }
+
+    private void reloadLogsAsync(final TextView tv) {
+        ioExecutor.execute(() -> {
+            final String logs = DiagLog.readAll();
+            mainHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) tv.setText(logs);
+            });
+        });
+    }
+
+    private String getAppVersionName() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName + " (" + pi.versionCode + ")";
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
+    private void showAboutDialog() {
+        DiagLog.i("ui", "about dialog opened");
+        String version = getAppVersionName();
+        boolean micGranted = false;
+        try {
+            micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) { }
+        String msg = "TinyASR 语音转写 " + version + "\n\n"
+                + "非官方 Android 客户端，基于 dkaraush/tinyasr（GPL-3.0-or-later）；与 Telegram 及上游作者无隶属或背书关系。\n\n"
+                + "当前状态：麦克风权限" + (micGranted ? "已授权" : "未授权") + "；主题" + (isNightMode() ? "深色" : "浅色")
+                + "；缓存 " + String.format(Locale.US, "%.2f MiB", assetServer != null ? assetServer.totalCachedBytes() / 1048576.0 : 0.0) + "。\n\n"
+                + "上游：https://github.com/dkaraush/tinyasr（commit 39021c5）；模型：huggingface.co/TelegramMessenger/TinyASR（revision "
+                + WebAssetServer.HF_REVISION + "）。\n"
+                + "本应用对官方 Web 页面做了中文化、移动端样式、复制辅助、诊断转发与麦克风回退等修改，详见“开源许可 → 修改说明”。\n\n"
+                + "许可证：GPL-3.0-or-later（本应用与分发的 TinyASR 引擎/模型均适用）。如向他人分发本 APK，请同时提供对应源码或书面源码获取方式；源码与构建脚本位于项目目录，可随安装包附上或公开发布。\n\n"
+                + "隐私：语音识别与转写在本机完成，音频与转写内容不上传服务器；仅首次使用/下载新语言包时访问 huggingface.co、hf-mirror.com 等官方模型源。诊断日志只保存在本机，只有您主动点“保存/复制”才会离开设备；日志含设备型号、系统属性、WebView 版本与错误信息，不包含转写正文。\n\n"
+                + "第三方组件：Silero VAD（MIT）、Whisper-tiny encoder（MIT，tinylid 基础）、YODAS v3 数据集（CC BY 3.0）等，详见“开源许可与声明 → 第三方通知”。\n\n"
+                + "版本更新：点击下方“版本更新信息”查看当前版本说明与历史版本更新内容。";
+        new AlertDialog.Builder(this)
+                .setTitle("关于 TinyASR 语音转写")
+                .setMessage(msg)
+                .setPositiveButton("开源许可与声明", (d, w) -> showLicenseChooser())
+                .setNeutralButton("版本更新信息", (d, w) -> showChangelogDialog())
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    /** Version update notes (current version + changelog), bundled as assets/licenses/CHANGELOG.md. */
+    private void showChangelogDialog() {
+        DiagLog.i("ui", "changelog dialog opened");
+        showTextAssetDialog("版本更新信息 · 当前 " + getAppVersionName(), "licenses/CHANGELOG.md");
+    }
+
+    private void showLicenseChooser() {
+        new AlertDialog.Builder(this)
+                .setTitle("开源许可与声明")
+                .setItems(new String[]{
+                        "GPL-3.0 许可证（TinyASR 上游）",
+                        "第三方组件通知（Silero / Whisper / YODAS 等）",
+                        "对上游 Web 页面的修改说明（CHANGES）",
+                        "隐私政策（本机处理、日志与网络说明）"
+                }, (d, which) -> {
+                    if (which == 0) showTextAssetDialog("GPL-3.0 许可证", "licenses/tinyasr-LICENSE.txt");
+                    else if (which == 1) showTextAssetDialog("第三方组件通知", "licenses/THIRD_PARTY_NOTICES.md");
+                    else if (which == 2) showTextAssetDialog("修改说明", "licenses/CHANGES.md");
+                    else showTextAssetDialog("隐私政策", "licenses/PRIVACY.md");
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    /** Shows a license/privacy document from assets, loaded on the I/O executor (never on the UI thread). */
+    private void showTextAssetDialog(final String title, final String assetPath) {
+        final TextView tv = new TextView(this);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(11f);
+        tv.setTextColor(getColor(R.color.text));
+        tv.setTextIsSelectable(true);
+        tv.setHorizontallyScrolling(false);
+        tv.setText("正在加载…");
+        int pad = dp(16);
+        tv.setPadding(pad, dp(12), pad, dp(12));
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout box = new FrameLayout(this);
+        int height = Math.min(dp(460), getResources().getDisplayMetrics().heightPixels * 62 / 100);
+        box.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height));
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton("关闭", null)
+                .create();
+        ioExecutor.execute(() -> {
+            String content;
+            try (InputStream in = getAssets().open(assetPath)) {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+                content = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            } catch (Throwable t) {
+                content = "读取失败：" + t;
+            }
+            final String text = content;
+            mainHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) tv.setText(text);
+            });
+        });
+        dialog.show();
+    }
+
+    private Button dialogButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(13f);
+        b.setTextColor(getColor(R.color.text));
+        b.setAllCaps(false);
+        b.setMinWidth(0);
+        b.setMinHeight(0);
+        b.setPadding(dp(2), dp(6), dp(2), dp(6));
+        b.setBackgroundResource(R.drawable.bg_btn);
+        return b;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    /** Minimal JS bridge: only diagnostics logging, mic fallback control and recording keep-screen-on. */
+    private final class NativeBridge {
+        private boolean trusted(String method) {
+            if (!trustedPage) {
+                DiagLog.w("security", "blocked JS bridge call " + method + " (page not trusted)");
+                return false;
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void log(String level, String tag, String message) {
+            if (!trusted("log")) return;
+            DiagLog.fromJs(level, tag, message);
+        }
+
+        @JavascriptInterface
+        public String startNativeMic() {
+            if (!trusted("startNativeMic")) return "ERR: untrusted page";
+            requestAudioFocus();
+            registerNoisyReceiver();
+            String r = nativeMic.start();
+            DiagLog.i("mic", "bridge startNativeMic -> " + r);
+            if (!r.startsWith("OK")) {
+                abandonAudioFocus();
+                unregisterNoisyReceiver();
+            }
+            return r;
+        }
+
+        @JavascriptInterface
+        public String stopNativeMic() {
+            if (!trusted("stopNativeMic")) return "ERR: untrusted page";
+            String r = nativeMic.stop();
+            abandonAudioFocus();
+            unregisterNoisyReceiver();
+            DiagLog.i("mic", "bridge stopNativeMic -> " + r);
+            return r;
+        }
+
+        @JavascriptInterface
+        public void onRecordingStopped() {
+            if (!trusted("onRecordingStopped")) return;
+            onRecordingFinishedInPage();
+        }
+
+        @JavascriptInterface
+        public void setRecordingActive(final boolean active) {
+            if (!trusted("setRecordingActive")) return;
+            runOnUiThread(() -> {
+                recordingActive = active;
+                if (active) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                DiagLog.i("ui", "recordingActive=" + active);
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) webView.onResume();
+        if (stoppedInBackground) {
+            stoppedInBackground = false;
+            // The page was already reset when the app went to the background; tell the user how to resume.
+            toast("录音已在后台停止；点“开始录音”可继续追加转写");
+        }
+        DiagLog.i("bg", "onResume: policy=" + bgPolicy + ", recordingActive=" + recordingActive
+                + ", serviceRunning=" + BackgroundRecordingService.running);
+    }
+
+    @Override
+    protected void onPause() {
+        if (player != null) {
+            try { if (player.isPlaying()) pausePlayer(); } catch (Throwable ignored) { }
+        }
+        handleLeavingForeground("onPause");
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        // Secondary safety net: e.g. multi-window/screen-off transitions.
+        handleLeavingForeground("onStop");
+        super.onStop();
+    }
+
+    /**
+     * v1.2.1 background recording policy.
+     *
+     * "stop" (default): stop capture, release the microphone, keep the transcript; the page is told so it
+     * resets its record button and shows why. "continue": keep the WebView and the capture thread alive and
+     * run a microphone-type foreground service with a persistent notification, otherwise Android 9+ may kill
+     * the microphone or the process while in the background.
+     */
+    private void handleLeavingForeground(String where) {
+        boolean active = recordingActive || (nativeMic != null && nativeMic.isRunning());
+        if (!active) {
+            if (AppSettings.BG_CONTINUE.equals(bgPolicy)) BackgroundRecordingService.stop(this);
+            // v1.5.0: a running re-transcription needs the page's JS/worker to keep going when the app
+            // goes to the background (the modal progress dialog stays and polling continues on return).
+            if (webView != null && !retranscribing) webView.onPause();
+            return;
+        }
+        if (AppSettings.BG_CONTINUE.equals(bgPolicy)) {
+            if (!BackgroundRecordingService.running) {
+                BackgroundRecordingService.start(this);
+                pauseWebView(false);
+                DiagLog.i("bg", where + ": keeping recording in background via foreground service");
+                toast("已切换到后台继续录音（通知栏可停止）");
+            }
+            // Do not pause the WebView: its JS keeps receiving audio chunks and updating the transcript.
+            return;
+        }
+        DiagLog.i("bg", where + ": stopping recording because background policy is stop");
+        stopActiveRecording("应用进入后台，已停止录音。");
+        stoppedInBackground = true;
+        pauseWebView(true);
+    }
+
+    private void pauseWebView(boolean pause) {
+        if (webView == null) return;
+        if (pause) webView.onPause();
+        else webView.onResume();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // uiMode is no longer handled by configChanges, so a day/night switch re-creates the activity;
+        // this callback stays for font/rotation changes and keeps the system bars in sync.
+        DiagLog.i("ui", "onConfigurationChanged uiMode=" + newConfig.uiMode
+                + " orientation=" + newConfig.orientation + " fontScale=" + newConfig.fontScale);
+        setupSystemBars();
+        if (webView != null) webView.setBackgroundColor(getColor(R.color.bg));
+    }
+
+    /** Stops an active recording when leaving the foreground: releases AudioRecord and resets the page UI. */
+    private void stopActiveRecording(String reason) {
+        DiagLog.i("ui", "stopping active recording: " + reason);
+        recordingActive = false;
+        BackgroundRecordingService.stop(this);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        abandonAudioFocus();
+        unregisterNoisyReceiver();
+        if (nativeMic != null) {
+            try {
+                String r = nativeMic.stop();
+                DiagLog.i("mic", "foreground-loss stopNativeMic -> " + r);
+            } catch (Throwable t) {
+                DiagLog.w("mic", "foreground-loss stopNativeMic failed: " + t);
+            }
+        }
+        if (webView != null) {
+            String quoted = JSONObject.quote(reason);
+            webView.evaluateJavascript("(function(){ try { if (window.__tinyasrNativeStopRecording) window.__tinyasrNativeStopRecording(" + quoted + "); } catch(e){} })()", null);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        DiagLog.i("app", "MainActivity.onDestroy");
+        retranscribing = false;
+        if (retranscriptionProgress != null) {
+            try { retranscriptionProgress.dismiss(); } catch (Throwable ignored) { }
+            retranscriptionProgress = null;
+        }
+        releasePlayer();
+        BackgroundRecordingService.stop(this);
+        if (nativeMic != null) {
+            try { nativeMic.stop(); } catch (Throwable ignored) { }
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        abandonAudioFocus();
+        unregisterNoisyReceiver();
+        ioExecutor.shutdownNow();
+        if (webView != null) {
+            webView.setWebChromeClient(null);
+            webView.setWebViewClient(null);
+            webView.removeJavascriptInterface("tinyasrAndroid");
+            webView.stopLoading();
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+}

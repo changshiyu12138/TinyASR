@@ -1,0 +1,25 @@
+﻿# build / distribution outputs
+build/
+dist/old/
+*.idsig
+
+# signing material MUST stay outside the repository
+keystore/
+*.jks
+*.keystore
+*.p12
+
+# local test fixtures (generated at test time, never committed)
+samples/
+*.wav.tmp
+
+# IDE / OS noise
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# python bytecode caches
+__pycache__/
+*.pyc
+*.pyo

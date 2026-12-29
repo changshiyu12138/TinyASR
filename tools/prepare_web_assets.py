@@ -1,0 +1,858 @@
+#!/usr/bin/env python3
+"""Build the Android app's web assets from the official TinyASR web demo.
+
+Source: D:\\codes\\tinyasr\\web (commit 39021c5 of dkaraush/tinyasr, GPL-3.0-or-later).
+Only the single-threaded WASM builds are bundled (the Android shell does not
+enable cross-origin isolation, so the demo runs with threads = 1 and never
+requests the *-mt.wasm files).  No model files are copied here.
+"""
+import os, re, shutil, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC_WEB = os.path.join(os.path.dirname(ROOT), "tinyasr", "web")
+DST_WEB = os.path.join(ROOT, "app", "src", "main", "assets", "web")
+
+def must_replace(text, old, new, count=1):
+    found = text.count(old)
+    if found != count:
+        raise SystemExit(f"replacement mismatch ({found} != {count}): {old[:80]!r}")
+    return text.replace(old, new)
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description="Generate the Android app web assets from the upstream TinyASR page.")
+    ap.add_argument("--src", default=SRC_WEB, help="upstream web directory (default: %(default)s)")
+    ap.add_argument("--out", default=DST_WEB, help="output web directory (default: %(default)s)")
+    args = ap.parse_args(argv)
+    src_web, dst_web = args.src, args.out
+    os.makedirs(dst_web, exist_ok=True)
+    html = open(os.path.join(src_web, "index.html"), encoding="utf-8").read()
+
+    # ---- static HTML ----
+    html = must_replace(html, '<html lang="en">', '<html lang="zh-CN">')
+    html = must_replace(html, '<meta name="viewport" content="width=device-width, initial-scale=1">',
+                        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">')
+    # Content Security Policy: the page only needs its own assets, inline scripts/styles, blob: workers/audio.
+    csp = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; "
+           "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+           "media-src 'self' blob:; connect-src 'self' blob:; font-src 'self' data:; object-src 'none'; "
+           "base-uri 'none'; form-action 'none'")
+    html = must_replace(html, '<meta charset="utf-8">',
+                        '<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="' + csp + '">')
+    html = must_replace(html, '<title>tinyasr on device</title>', '<title>TinyASR 离线语音转写</title>')
+    html = must_replace(html, '<h1>tinyasr on device</h1>', '<h1>TinyASR 离线语音转写</h1>')
+    html = must_replace(html,
+        '  <div class="sub">Speech recognition running in this page (WebAssembly): no audio leaves the device.\n'
+        '    <a href="https://github.com/dkaraush/tinyasr">tinyasr</a></div>',
+        '  <div class="sub">语音识别在本机运行（WebAssembly），音频不离开设备。模型不随应用打包，首次使用自动检测并下载。\n'
+        '    <a href="https://github.com/dkaraush/tinyasr">tinyasr</a></div>')
+    html = must_replace(html, '<button id="mic" class="primary" disabled>● Record</button>',
+                        '<button id="mic" class="primary" disabled>● 开始录音</button>')
+    html = must_replace(html, '<label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>',
+                        '<label class="file" id="filebtn">选择音频/视频…<input type="file" id="file" accept="audio/*,video/*" disabled></label>')
+    # "Save audio" downloads via a blob: <a download> anchor, which WebView does not handle; keep it hidden
+    # (the inline display:none wins over the page's `hidden = false`) instead of offering a dead button.
+    html = must_replace(html, '<button id="save" hidden>Save audio</button>',
+                        '<button id="save" hidden style="display:none">保存录音</button>')
+    html = must_replace(html, '<button id="clear" disabled>Clear</button>', '<button id="clear" disabled>清空</button>')
+    html = must_replace(html, '<div id="status">Loading…</div>', '<div id="status">正在加载基础组件…</div>')
+    html = must_replace(html, 'Transcript appears here. Record, or drop an audio or video file on the page.',
+                        '转写文字会显示在这里。点击“开始录音”，或选择音频/视频文件。', 2)
+
+    # v1.4.0: notify the native recording library when a user-stopped recording finishes.
+    # Must run before the generic label replacements below (it matches the upstream English label).
+    html = must_replace(
+        html,
+        'worker.postMessage({ type: "stop" });\n  $("mic").textContent = "\u25cf Record";',
+        'worker.postMessage({ type: "stop" });\n'
+        '  try { if (window.tinyasrAndroid && tinyasrAndroid.onRecordingStopped) tinyasrAndroid.onRecordingStopped(); } catch (e) {}\n'
+        '  $("mic").textContent = "\u25cf Record";')
+
+    # v1.5.0: expose the last file-transcription result for the native "重新转写" flow.
+    html = must_replace(html,
+        '  fileMode = true; clearText(); $("save").hidden = true;\n',
+        '  fileMode = true; clearText(); $("save").hidden = true;\n'
+        '  try { window.__tinyasrLastTranscription = { state: "busy", lang: "", text: "", timeline: null, error: "" }; } catch (e) {}\n')
+    html = must_replace(html,
+        '    busy(false);\n  }\n}\nfunction busy(b)',
+        '    busy(false);\n'
+        '    try { window.__tinyasrLastTranscription = { state: "done", lang: m.lang || "", text: (window.__tinyasrGetPlainText ? window.__tinyasrGetPlainText() : ""), timeline: (window.__tinyasrTimelineData ? window.__tinyasrTimelineData() : null), error: "" }; } catch (e) {}\n'
+        '  }\n}\nfunction busy(b)')
+    html = must_replace(html,
+        '    status("Error: " + esc(m.text));\n',
+        '    status("Error: " + esc(m.text));\n'
+        '    try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(m.text || "") }; } catch (e) {}\n')
+    html = must_replace(html,
+        '  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); }\n}\n$("file").onchange',
+        '  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(err && err.message || err) }; } catch (e) {} }\n}\n$("file").onchange')
+
+    # ---- visible JS strings ----
+    pairs = [
+        ('Auto-detect language', '自动检测语言（推荐）'),
+        ('Downloading the ${esc(M.name)} model…', '正在下载 ${esc(M.name)} 模型…'),
+        ('Loading the ${esc(M.name)} model…', '正在加载 ${esc(M.name)} 模型…'),
+        ('Could not download ${esc(BASE + M.file)}: ${esc(err.message)}',
+         '模型下载失败（${esc(M.file)}）：${esc(err.message)}。请检查网络后重试。'),
+        ('Ready${m.threads > 1 ? ` (${m.threads} threads)` : ""}. The speech model downloads when you first use it (about 31 MB).',
+         '准备就绪${m.threads > 1 ? `（${m.threads} 线程）` : ""}。模型不随应用打包；点击录音或选择语言后会自动检测并按需下载（约 30–38 MB）。'),
+        ('status("Error: " + esc(m.text));', 'status("出错：" + esc(m.text));'),
+        ('Done (${esc(langName(m.lang))}): ${(1 / m.rtf).toFixed(1)}× faster than real time on this device. Click a word to play from it.',
+         '完成（${esc(langName(m.lang))}）：本机速度约为实时的 ${(1 / m.rtf).toFixed(1)} 倍。点击文字可从该处播放录音。'),
+        ('Transcribing…', '正在转写…'),
+        ('Detected ${esc(langName(L))} (${Math.round(100 * r.p)}%)…',
+         '检测到 ${esc(langName(L))}（${Math.round(100 * r.p)}%）…'),
+        ('Language not clear; using the likeliest, ${esc(langName(L))} (${Math.round(100 * t.p)}%)…',
+         '语言不确定，使用最可能的 ${esc(langName(L))}（${Math.round(100 * t.p)}%）…'),
+        ('This sounds like ${esc(langName(r.lang))}, which no model recognizes yet; using ${esc(langName(L))}…',
+         '听起来像 ${esc(langName(r.lang))}，但暂无对应模型；改用 ${esc(langName(L))}…'),
+        ('Language not clear; using ${esc(langName(L))}…', '语言不确定，改用 ${esc(langName(L))}…'),
+        ('Listening… this sounds like ${esc(langName(r.lang))} (${Math.round(100 * r.p)}%), which no model recognizes yet; staying with ${esc(langName(rec.lang))}',
+         '正在聆听…听起来像 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%），但暂无对应模型；继续使用 ${esc(langName(rec.lang))}'),
+        ('Listening… ${esc(langName(r.lang))} (detected, ${Math.round(100 * r.p)}%)',
+         '正在聆听…${esc(langName(r.lang))}（已检测，${Math.round(100 * r.p)}%）'),
+        ('Listening… switching to ${esc(langName(r.lang))} (${Math.round(100 * r.p)}%)${loaded[MODELS[mi].file] ? "" : ", downloading its model"}',
+         '正在聆听…切换到 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%）${loaded[MODELS[mi].file] ? "" : "，正在下载模型"}'),
+        ('${esc(langName(r.lang))} (${sure ? "detected" : "likeliest, not sure"}, ${Math.round(100 * r.p)}%)',
+         '${esc(langName(r.lang))}（${sure ? "已检测" : "最可能，不确定"}，${Math.round(100 * r.p)}%）'),
+        ('Listening… ${what}', '正在聆听…${what}'),
+        ('Done: ${what}', '完成：${what}'),
+        ('Listening… (${esc(langName(startLang))}, detecting the language)', '正在聆听…（${esc(langName(startLang))}，正在检测语言）'),
+        ('status("Downloading the model…");', 'status("正在下载模型…");'),
+        ('$("mic").textContent = "■ Stop";', '$("mic").textContent = "■ 停止";'),
+        ('$("mic").textContent = "● Record";', '$("mic").textContent = "● 开始录音";'),
+        ('status("Stopped.");', 'status("已停止。");'),
+        ('"Microphone: "', '"麦克风："'),
+        ('status(`Decoding ${esc(f.name)}…`);', 'status(`正在解码 ${esc(f.name)}…`);'),
+        ('status("Could not decode the file: " + esc(err.message));', 'status("无法解码该文件：" + esc(err.message));'),
+        ('boot().catch(err => status("Failed to start: " + esc(err.message)));',
+         'boot().catch(err => status("启动失败：" + esc(err.message) + "。请检查网络连接后重新打开应用。"));'),
+        ('`tinylid, ${sec.toFixed(1)} s of speech: `', '`语种检测（tinylid）：${sec.toFixed(1)} 秒语音：`'),
+        ('`  (not sure: needs ${Math.round(100 * minP)}%)`', '`（不确定：置信度需达到 ${Math.round(100 * minP)}%）`'),
+        ('No sound from the microphone "${esc(t?.label || "default")}" (${st.sampleRate || recording.ctx.sampleRate} Hz, peak ${peak ? (20 * Math.log10(peak)).toFixed(0) + " dBFS" : "exactly 0"}): it may be muted, or not the input you speak into.',
+         '麦克风“${esc(t?.label || "default")}”没有声音（${st.sampleRate || recording.ctx.sampleRate} Hz，峰值 ${peak ? (20 * Math.log10(peak)).toFixed(0) + " dBFS" : "0"}）：可能被静音，或未选择到正确的输入设备。'),
+        ('Listening…', '正在聆听…'),
+    ]
+    for old, new in pairs:
+        if old not in html:
+            raise SystemExit(f"string not found: {old!r}")
+        html = html.replace(old, new)
+
+    # ---- we do not ship sw.js; drop the service-worker reload branch (single-thread WASM only) ----
+    html, n = re.subn(r"// threads need the page cross-origin isolated.*?\n}\nboot\(\)\.catch", "boot().catch", html, flags=re.S)
+    if n != 1:
+        raise SystemExit(f"service-worker block removal failed: n={n}")
+
+    # ---- mobile CSS additions ----
+    # The native theme now has a values-night variant and the page follows prefers-color-scheme,
+    # so the earlier forced-light override is intentionally removed.
+    css = """
+/* ---- TinyASR Android app additions ---- */
+#out, #out * { -webkit-user-select: text; user-select: text; }
+/* The native header already shows the app title/subtitle: hide the duplicate web headings. */
+main > h1, main > .sub { display: none; }
+/* Primary action first: full-width large record button, then full-width language picker, then two secondary actions. */
+.bar { display: grid !important; grid-template-columns: 1fr 1fr; gap: 10px !important; margin: 10px 0 !important; align-items: stretch; }
+.bar > #mic { grid-column: 1 / -1; min-height: 56px; font-size: 18px; font-weight: 600; border-radius: 16px;
+              box-shadow: 0 4px 14px rgba(47, 111, 222, .24); }
+.bar > #model { grid-column: 1 / -1; width: 100%; min-height: 46px; border-radius: 12px; font-size: 15px; }
+.bar > #lang { grid-column: 1 / -1; width: 100%; min-height: 42px; border-radius: 12px; }
+.bar > #filebtn { grid-column: 1 / 2; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; }
+.bar > #clear { grid-column: 2 / 3; min-height: 44px; border-radius: 12px; }
+#save { display: none !important; }
+/* Recording status strip: state dot + timer + live input level. */
+#recState { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; padding: 9px 12px; border: 1px solid var(--line);
+            border-radius: 12px; background: var(--surface); font-size: 13px; color: var(--muted); }
+#recState .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
+#recState.on { color: var(--live); border-color: rgba(194, 59, 43, .35); }
+#recState.on .dot { background: var(--live); animation: tinyasrPulse 1.2s ease-in-out infinite; }
+@keyframes tinyasrPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+#recTime { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); min-width: 88px; }
+#recState.on #recTime { color: var(--live); }
+#recLevel { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+#recLevel > i { display: block; height: 100%; width: 0; background: var(--live); border-radius: 3px; transition: width .12s linear; }
+/* Status and download cards. */
+#status { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin: 8px 0; }
+#dl { border-radius: 12px; }
+/* Result card header with character count. */
+#resultInfo { display: flex; justify-content: space-between; align-items: center; margin: 12px 2px 6px; font-size: 13px; color: var(--muted); }
+#resultInfo b { color: var(--text); font-weight: 600; font-size: 14px; }
+#out { border-radius: 14px; padding: 16px; box-shadow: 0 1px 2px rgba(0, 0, 0, .03); }
+@media (max-width: 600px) {
+  main { padding: 12px 12px 40px !important; }
+  button, select, label.file { padding: 9px 12px; }
+  #out { font-size: 19px; line-height: 1.65; min-height: 200px; max-height: 50vh; }
+}
+"""
+    css += r"""
+/* ---- v1.4.1 timeline result view ---- */
+#out { white-space: normal; padding: 12px 12px; }
+#out .tl-para { margin: 0 0 10px; }
+#out .tl-para:last-child { margin-bottom: 0; }
+#out .tl-para + .tl-para { border-top: 1px dashed var(--line); padding-top: 10px; }
+#out .tl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 2px 6px; font-size: 12px; line-height: 1.4; color: var(--muted); white-space: normal; }
+#out .tl-badge { font-weight: 600; color: var(--accent); background: rgba(47, 111, 222, .10); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+#out .tl-range { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#out .tl-seg { display: grid; grid-template-columns: 60px 1fr; gap: 2px 10px; align-items: start; padding: 7px 8px 7px 6px; margin: 3px 0; border-radius: 12px; border: 1px solid transparent; transition: background .15s ease, border-color .15s ease; white-space: normal; }
+#out .tl-seg.active { background: rgba(47, 111, 222, .09); border-color: rgba(47, 111, 222, .35); }
+#out .tl-seg .tl-ts { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; margin: 0; padding: 4px 6px; border: 0; border-radius: 9px; background: rgba(47, 111, 222, .09); color: var(--accent); font-family: inherit; font-size: 11px; line-height: 1.35; text-align: left; font-variant-numeric: tabular-nums; min-height: 0; white-space: nowrap; }
+#out .tl-seg .tl-ts.click { cursor: pointer; }
+#out .tl-seg .tl-ts.click:active { background: rgba(47, 111, 222, .22); }
+#out .tl-ts .tl-start { font-weight: 700; font-size: 12px; }
+#out .tl-ts .tl-end { color: var(--muted); font-size: 10px; }
+#out .tl-text { min-width: 0; white-space: normal; line-height: 1.65; word-break: break-word; }
+#out .tl-text .w { border-radius: 4px; }
+#out .tl-live { background: rgba(47, 111, 222, .05); }
+#out .tl-live .tl-ts { background: transparent; color: var(--muted); font-size: 11px; padding-top: 6px; }
+#out .tl-live .tl-caret { color: var(--accent); margin-left: 2px; animation: tinyasrPulse 1.2s ease-in-out infinite; }
+#resultInfo .tl-hint { flex: 1; margin-left: 8px; font-size: 12px; color: var(--muted); font-weight: 400; }
+@media (max-width: 420px) {
+  #out .tl-seg { grid-template-columns: 54px 1fr; gap: 2px 8px; }
+  #out .tl-seg .tl-ts { padding: 4px 5px; }
+}
+"""
+    html = must_replace(html, "</style>", css + "</style>")
+
+    # ---- native bridge helpers: transcript text, diagnostics forwarding, native microphone fallback ----
+    helper = r"""
+<script>
+/* Added by TinyASR Android shell (v1.1.0):
+   - expose the transcript text to the native clipboard/edit dialog
+   - forward JS errors and page status changes to the native diagnostic log
+   - if WebView getUserMedia() cannot start audio (e.g. HarmonyOS / 卓易通:
+     "Could not start audio source"), retry with default processing and then fall back
+     to the native AudioRecord bridge (window.__tinyasrOnNativeMicChunk). */
+(function () {
+  function log(level, tag, msg) {
+    try { if (window.tinyasrAndroid && tinyasrAndroid.log) tinyasrAndroid.log(level, tag, String(msg).slice(0, 3500)); } catch (e) {}
+  }
+  window.__tinyasrLog = log;
+
+  window.addEventListener('error', function (ev) {
+    log('ERROR', 'js-error', (ev.message || 'error') + ' @ ' + (ev.filename || '') + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0));
+  });
+  window.addEventListener('unhandledrejection', function (ev) {
+    var r = ev.reason;
+    log('ERROR', 'js-rejection', (r && (r.stack || r.message)) || String(r));
+  });
+
+  try {
+    log('INFO', 'page', 'helpers installed; ua=' + navigator.userAgent + '; secure=' + window.isSecureContext
+      + '; isolated=' + self.crossOriginIsolated + '; cores=' + navigator.hardwareConcurrency
+      + '; mediaDevices=' + !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia));
+  } catch (e) {}
+
+  function watchText(id, tag) {
+    try {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var last = '';
+      var report = function () {
+        var s = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (id === 'dl') s = s.replace(/\s*\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?\s*MB/, '');
+        if (s && s !== last) { last = s; log('INFO', tag, s); }
+      };
+      new MutationObserver(report).observe(el, { childList: true, subtree: true, characterData: true });
+      report();
+    } catch (e) {}
+  }
+  watchText('status', 'page-status');
+  watchText('dl', 'page-download');
+  watchText('lid', 'page-lid');
+
+  // Chinese display names for the model picker and page status messages (keys = official model files).
+  var MODEL_ZH = {
+    "en-fa.tzf": "英语 / 波斯语",
+    "en-ru-uk.tzf": "英语 / 俄语 / 乌克兰语",
+    "en-es-it-pt.tzf": "西班牙语 / 意大利语 / 葡萄牙语",
+    "uz.tzf": "乌兹别克语",
+    "fa.tzf": "波斯语",
+    "en-km.tzf": "高棉语（含英语）",
+    "ar.tzf": "阿拉伯语（标准语 + 11 种方言）",
+    "id-ms.tzf": "印度尼西亚语 / 马来语",
+    "fr-de.tzf": "法语 / 德语",
+    "zh.tzf": "中文（简体 / 繁体）",
+    "tr-az.tzf": "土耳其语 / 阿塞拜疆语",
+    "hi-mr-ur.tzf": "印地语 / 马拉地语 / 乌尔都语",
+    "pl-cs-sk.tzf": "波兰语 / 捷克语 / 斯洛伐克语",
+    "bg-sr-hr-bs-sl-mk.tzf": "保加利亚语 / 塞尔维亚语 / 克罗地亚语 / 波斯尼亚语 / 斯洛文尼亚语 / 马其顿语",
+    "ko.tzf": "韩语",
+    "vi.tzf": "越南语",
+    "nl-sv-no-da-is-af.tzf": "荷兰语 / 瑞典语 / 挪威语 / 丹麦语 / 冰岛语 / 南非荷兰语",
+    "ja.tzf": "日语（标准 / 平假名 / 片假名）",
+    "he.tzf": "希伯来语",
+    "kk-ky.tzf": "哈萨克语 / 吉尔吉斯语",
+    "th-lo.tzf": "泰语 / 老挝语",
+    "my.tzf": "缅甸语",
+    "gu-bn-pa-si-or-as.tzf": "古吉拉特语 / 孟加拉语 / 旁遮普语 / 僧伽罗语 / 奥里亚语 / 阿萨姆语",
+    "ta-te-kn-ml.tzf": "泰米尔语 / 泰卢固语 / 卡纳达语 / 马拉雅拉姆语",
+    "hu-fi-et.tzf": "匈牙利语 / 芬兰语 / 爱沙尼亚语",
+    "ro-sq.tzf": "罗马尼亚语 / 阿尔巴尼亚语",
+    "el.tzf": "希腊语",
+    "ka-hy.tzf": "格鲁吉亚语 / 亚美尼亚语",
+    "yue.tzf": "粤语",
+    "lt-lv.tzf": "立陶宛语 / 拉脱维亚语",
+    "ku.tzf": "库尔德语（库尔曼吉 / 索拉尼）",
+    "tt-ba.tzf": "鞑靼语 / 巴什基尔语",
+    "mn.tzf": "蒙古语",
+    "tg.tzf": "塔吉克语",
+    "tk.tzf": "土库曼语",
+    "am.tzf": "阿姆哈拉语",
+    "be.tzf": "白俄罗斯语",
+    "bn.tzf": "孟加拉语"
+  };
+  try {
+    if (typeof MODELS !== "undefined") {
+      for (var mi = 0; mi < MODELS.length; mi++) {
+        var zhName = MODEL_ZH[MODELS[mi].file];
+        if (zhName) MODELS[mi].name = zhName;
+      }
+      var sel = document.getElementById("model");
+      if (sel) {
+        for (var mj = 0; mj < MODELS.length; mj++) {
+          var zn = MODEL_ZH[MODELS[mj].file];
+          if (!zn) continue;
+          var opt = sel.querySelector('option[value="' + mj + '"]');
+          if (opt) opt.textContent = zn;
+        }
+      }
+      log('INFO', 'page', 'models localized: ' + Object.keys(MODEL_ZH).length + ' zh names');
+    }
+  } catch (e) { log('WARN', 'page', 'model zh mapping failed: ' + e); }
+
+  // ---- transcript helpers for native copy / edit ----
+  function joinWords(ws) {
+    if (!ws || !ws.length) return "";
+    var s = "";
+    for (var i = 0; i < ws.length; i++) {
+      var w = ws[i];
+      if (!w) continue;
+      if (i && !w.join) s += " ";
+      s += (w.text == null ? "" : w.text);
+    }
+    return s;
+  }
+  window.__tinyasrGetPlainText = function () {
+    try {
+      var parts = [];
+      if (typeof paras !== "undefined" && paras && paras.length) {
+        for (var i = 0; i < paras.length; i++) {
+          var t = joinWords(paras[i]);
+          if (t) parts.push(t);
+        }
+      }
+      if (parts.length) return parts.join("\n\n");
+      var open = (typeof openW !== "undefined" && openW) ? openW : [];
+      var tail = (typeof tail !== "undefined" && tail) ? tail : [];
+      var s = joinWords(open);
+      if (tail.length) s += (open.length && !tail[0].join ? " " : "") + joinWords(tail);
+      if (s.trim()) return s;
+      var out = document.getElementById("out");
+      if (out) {
+        var e = out.querySelector(".empty");
+        if (!e) return (out.innerText || out.textContent || "").trim();
+      }
+    } catch (e) {}
+    return "";
+  };
+  window.__tinyasrGetTextEncoded = function () {
+    try { return encodeURIComponent(window.__tinyasrGetPlainText()); } catch (e) { return ""; }
+  };
+
+  // ---- native microphone fallback (Android AudioRecord -> PCM float32 chunks) ----
+  window.__tinyasrNativeMicSink = null;
+  window.__tinyasrOnNativeMicChunk = function (b64) {
+    try {
+      var bin = atob(b64), len = bin.length, bytes = new Uint8Array(len);
+      for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      var f = new Float32Array(bytes.buffer);
+      if (window.__tinyasrNativeMicSink) window.__tinyasrNativeMicSink(f);
+    } catch (e) { log('ERROR', 'mic', 'native chunk handler failed: ' + e); }
+  };
+  window.__tinyasrOnNativeMicError = function (msg) {
+    log('ERROR', 'mic', msg);
+    try { status('麦克风：' + msg + '。请点右上角“诊断”查看/导出日志'); } catch (e) {}
+  };
+
+  var origOpenMic = window.openMic;
+  var origCloseMic = window.closeMic;
+  if (typeof origOpenMic === 'function') {
+    window.openMic = async function (raw, onChunk) {
+      var errors = [];
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        var tries = raw ? [true, false] : [false];
+        for (var ti = 0; ti < tries.length; ti++) {
+          var rawFlag = tries[ti];
+          var got = null, patched = false;
+          var md = navigator.mediaDevices, origGUM = md.getUserMedia;
+          try {
+            md.getUserMedia = async function (c) { var s = await origGUM.call(md, c); got = s; return s; };
+            patched = true;
+          } catch (e) { patched = false; }
+          try {
+            var m = await origOpenMic(rawFlag, onChunk);
+            if (ti > 0) log('INFO', 'mic', 'WebView getUserMedia succeeded with default processing constraints');
+            try { if (window.tinyasrAndroid && tinyasrAndroid.setRecordingActive) tinyasrAndroid.setRecordingActive(true); } catch (e) {}
+            return m;
+          } catch (e) {
+            if (got) { try { got.getTracks().forEach(function (t) { t.stop(); }); } catch (ignore) {} }
+            var msg = (e && (e.name ? e.name + ': ' : '') + (e.message || e)) || String(e);
+            errors.push((rawFlag ? 'raw' : 'default') + '=' + msg);
+            log('WARN', 'mic', 'WebView openMic(' + rawFlag + ') failed: ' + msg);
+          } finally {
+            if (patched) { try { md.getUserMedia = origGUM; } catch (e) {} }
+          }
+        }
+      } else {
+        errors.push('navigator.mediaDevices.getUserMedia unavailable');
+        log('WARN', 'mic', errors[0]);
+      }
+
+      // Native AudioRecord fallback: HarmonyOS / 卓易通 WebView often cannot start audio capture.
+      try {
+        if (!window.tinyasrAndroid || typeof tinyasrAndroid.startNativeMic !== 'function') throw new Error('native bridge missing');
+        window.__tinyasrNativeMicSink = onChunk;
+        var r = String(tinyasrAndroid.startNativeMic());
+        log('INFO', 'mic', 'native startNativeMic -> ' + r);
+        if (r.indexOf('OK') !== 0) throw new Error(r);
+        try { if (window.tinyasrAndroid && tinyasrAndroid.setRecordingActive) tinyasrAndroid.setRecordingActive(true); } catch (e) {}
+        // Keep the small surface the page's generic code touches on the zero-sound path
+        // (stream.getAudioTracks(), ctx.sampleRate, ctx.close()) without a real MediaStream.
+        return {
+          native: true,
+          stream: { native: true, getAudioTracks: function () { return []; }, getTracks: function () { return []; } },
+          ctx: { sampleRate: 16000, state: 'running', close: function () {} },
+          info: r
+        };
+      } catch (e3) {
+        window.__tinyasrNativeMicSink = null;
+        var nativeErr = (e3 && e3.message) || String(e3);
+        log('ERROR', 'mic', 'native microphone fallback failed: ' + nativeErr);
+        throw new Error('WebView 录音失败（' + errors.join('；') + '）；原生录音失败（' + nativeErr + '）。请点右上角“诊断”查看/导出日志');
+      }
+    };
+
+    window.closeMic = function (m) {
+      try {
+        if ((m && m.native) || (m && m.stream && m.stream.native)) {
+          window.__tinyasrNativeMicSink = null;
+          try {
+            if (window.tinyasrAndroid && tinyasrAndroid.stopNativeMic) {
+              var r = String(tinyasrAndroid.stopNativeMic());
+              log('INFO', 'mic', 'native stopNativeMic -> ' + r);
+            }
+          } catch (e) { log('WARN', 'mic', 'stopNativeMic: ' + e); }
+          try { if (window.tinyasrAndroid && tinyasrAndroid.setRecordingActive) tinyasrAndroid.setRecordingActive(false); } catch (e) {}
+          return;
+        }
+      } catch (e) {}
+      var res = origCloseMic(m);
+      try { if (window.tinyasrAndroid && tinyasrAndroid.setRecordingActive) tinyasrAndroid.setRecordingActive(false); } catch (e) {}
+      return res;
+    };
+    log('INFO', 'mic', 'native microphone fallback wrapper installed');
+  } else {
+    log('WARN', 'mic', 'openMic not found; native microphone fallback not installed');
+  }
+
+  // ---- v1.4.0: expose the current recording as a WAV file to the native recording library ----
+  // The page already builds a WAV Blob for playback; native pulls it in chunks (base64) to avoid
+  // transferring a multi-megabyte string through one evaluateJavascript call.
+  window.__tinyasrWav = null;      // Uint8Array once prepared
+  window.__tinyasrWavState = "idle";
+
+  window.__tinyasrRecordingMeta = function () {
+    try {
+      var n = 0;
+      if (typeof recAudio !== "undefined" && recAudio.length) {
+        for (var i = 0; i < recAudio.length; i++) n += recAudio[i].length;
+      }
+      var lang = "";
+      try {
+        lang = (typeof recording !== "undefined" && recording && recording.rec && recording.rec.lang)
+          ? recording.rec.lang : (typeof lastLang === "function" ? lastLang() : "");
+      } catch (e) {}
+      return JSON.stringify({ samples: n, seconds: Math.round(n / 16000), lang: lang || "" });
+    } catch (e) { return JSON.stringify({ samples: 0, seconds: 0, lang: "" }); }
+  };
+
+  window.__tinyasrStartWavPrep = function () {
+    window.__tinyasrWav = null;
+    window.__tinyasrWavState = "idle";
+    try {
+      if (typeof recAudio === "undefined" || !recAudio.length) return "empty";
+      if (typeof wav !== "function") return "unsupported";
+      window.__tinyasrWavState = "preparing";
+      wav(recAudio).arrayBuffer().then(function (buf) {
+        window.__tinyasrWav = new Uint8Array(buf);
+        window.__tinyasrWavState = "ready";
+        log("INFO", "rec", "wav prepared: " + window.__tinyasrWav.length + " bytes");
+      }).catch(function (e) {
+        window.__tinyasrWavState = "error";
+        log("ERROR", "rec", "wav prep failed: " + e);
+      });
+      return "preparing";
+    } catch (e) {
+      window.__tinyasrWavState = "error";
+      log("ERROR", "rec", "wav prep exception: " + e);
+      return "error";
+    }
+  };
+
+  window.__tinyasrWavStatus = function () {
+    var size = window.__tinyasrWav ? window.__tinyasrWav.length : 0;
+    return JSON.stringify({ state: window.__tinyasrWavState, size: size });
+  };
+
+  window.__tinyasrWavChunk = function (offset, length) {
+    try {
+      if (!window.__tinyasrWav) return "";
+      var end = Math.min(window.__tinyasrWav.length, offset + length);
+      if (offset < 0 || offset >= end) return "";
+      var slice = window.__tinyasrWav.subarray(offset, end);
+      var s = "", CH = 0x8000;
+      for (var i = 0; i < slice.length; i += CH) {
+        s += String.fromCharCode.apply(null, slice.subarray(i, Math.min(slice.length, i + CH)));
+      }
+      return btoa(s);
+    } catch (e) {
+      log("ERROR", "rec", "wav chunk failed: " + e);
+      return "";
+    }
+  };
+
+  window.__tinyasrClearWav = function () {
+    window.__tinyasrWav = null;
+    window.__tinyasrWavState = "idle";
+    return "ok";
+  };
+
+  // ---- v1.4.1: timeline result view (sentence segments with start/end, click to replay) ----
+  (function () {
+    function tlPad(n) { return (n < 10 ? "0" : "") + n; }
+    function tlClock(sec) {
+      if (!isFinite(sec) || sec < 0) sec = 0;
+      var total = Math.floor(sec + 1e-6);
+      var h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+      return h > 0 ? (h + ":" + tlPad(m) + ":" + tlPad(s)) : (tlPad(m) + ":" + tlPad(s));
+    }
+    function tlEndClock(a, b) {
+      var s = tlClock(b);
+      if (b > a && s === tlClock(a)) s = tlClock(Math.ceil(b));
+      return s;
+    }
+    function tlText(w) { return w && w.text != null ? String(w.text) : ""; }
+    function tlIsBreak(w) { var t = tlText(w); return t === "\n" || t === "\n\n"; }
+    function tlSentenceEnd(t) { return /[.?!。！？…]["'”’）)\]]*\s*$/.test(t); }
+    function tlSegments(ws) {
+      var out = [], cur = null;
+      function flush() {
+        if (!cur) return;
+        var text = joinWords(cur.words).replace(/\s+/g, " ").trim();
+        if (text) out.push({ start: cur.start, end: cur.end, text: text, words: cur.words });
+        cur = null;
+      }
+      for (var i = 0; i < ws.length; i++) {
+        var w = ws[i];
+        if (!w) continue;
+        if (tlIsBreak(w)) { flush(); continue; }
+        var st = +w.start; if (!isFinite(st) || st < 0) st = 0;
+        var en = +w.end; if (!isFinite(en) || en < st) en = st;
+        if (cur) {
+          var gap = st - cur.end;
+          var dur = en - cur.start;
+          var len = joinWords(cur.words).length;
+          if (gap >= 0.9 || dur >= 14 || len >= 120) flush();
+        }
+        if (!cur) cur = { start: st, end: en, words: [] };
+        cur.words.push(w);
+        if (en > cur.end) cur.end = en;
+        if (tlSentenceEnd(tlText(w))) flush();
+      }
+      flush();
+      return out;
+    }
+    function tlWordsHtml(ws, pi, clickable) {
+      var s = "";
+      for (var i = 0; i < ws.length; i++) {
+        var w = ws[i]; if (!w) continue;
+        var t = tlText(w);
+        if (t === "\n" || t === "\n\n") { s += " "; continue; }
+        if (i && !w.join) s += " ";
+        if (clickable) {
+          var st = (+w.start || 0);
+          s += '<span class="w click" data-t="' + st.toFixed(2) + '" data-p="' + pi + '">' + esc(t) + '</span>';
+        } else {
+          s += '<span class="w">' + esc(t) + '</span>';
+        }
+      }
+      return s;
+    }
+    function tlSegHtml(seg, pi, clickable) {
+      var tAttr = 'data-t="' + seg.start.toFixed(2) + '" data-p="' + pi + '"';
+      var ts = clickable
+        ? '<button type="button" class="tl-ts w click" ' + tAttr + ' aria-label="从 ' + tlClock(seg.start) + ' 播放">'
+        : '<div class="tl-ts">';
+      return '<div class="tl-seg" data-p="' + pi + '" data-s="' + seg.start.toFixed(2) + '" data-e="' + seg.end.toFixed(2) + '">'
+        + ts + '<span class="tl-start">' + tlClock(seg.start) + '</span><span class="tl-end">→ ' + tlEndClock(seg.start, seg.end) + '</span>'
+        + (clickable ? '</button>' : '</div>')
+        + '<div class="tl-text">' + tlWordsHtml(seg.words, pi, clickable) + '</div></div>';
+    }
+    var tlLiveEl = document.createElement("div");
+    tlLiveEl.className = "tl-live-wrap";
+    var TL_EMPTY = '<span class="empty">转写文字会显示在这里。点击“开始录音”，或选择音频/视频文件。</span>';
+    function tlBuildFrozen() {
+      var html = "";
+      for (var pi = 0; pi < paras.length; pi++) {
+        var p = paras[pi]; if (!p || !p.length) continue;
+        var segs = tlSegments(p); if (!segs.length) continue;
+        var clickable = !!(typeof paraSrc !== "undefined" && paraSrc && paraSrc[pi]);
+        var label = "片段 " + (pi + 1);
+        html += '<section class="tl-para" data-p="' + pi + '"><div class="tl-head"><span class="tl-badge">' + label + '</span>'
+          + '<span class="tl-range">' + tlClock(segs[0].start) + ' – ' + tlEndClock(segs[0].start, segs[segs.length - 1].end)
+          + ' · ' + segs.length + ' 句</span></div>';
+        for (var si = 0; si < segs.length; si++) html += tlSegHtml(segs[si], pi, clickable);
+        html += '</section>';
+      }
+      return html;
+    }
+    function tlLiveHtml() {
+      var open = (typeof openW !== "undefined" && openW) ? openW : [];
+      var tail = (typeof tail !== "undefined" && tail) ? tail : [];
+      var all = open.concat(tail), text = "";
+      for (var i = 0; i < all.length; i++) {
+        var w = all[i]; if (!w) continue;
+        var t = tlText(w);
+        if (t === "\n" || t === "\n\n") { text += " "; continue; }
+        if (i && !w.join) text += " ";
+        text += t;
+      }
+      text = text.replace(/\s+/g, " ").trim();
+      if (!text) return "";
+      return '<div class="tl-seg tl-live"><div class="tl-ts"><span class="tl-start">识别中</span></div><div class="tl-text">'
+        + esc(text) + '<span class="tl-caret">▍</span></div></div>';
+    }
+    window.renderFrozen = function () {
+      try { frozen = paras.flat(); } catch (e) {}
+      try { frozenEl.innerHTML = tlBuildFrozen(); } catch (e) { log("WARN", "timeline", "renderFrozen: " + e); }
+    };
+    window.show = function () {
+      try {
+        var out = $("out");
+        if (!out) return;
+        var hasFrozen = false;
+        for (var i = 0; i < paras.length; i++) if (paras[i] && paras[i].length) { hasFrozen = true; break; }
+        var live = tlLiveHtml();
+        if (!hasFrozen && !live) { out.innerHTML = TL_EMPTY; return; }
+        if (!out.contains(frozenEl)) { out.innerHTML = ""; out.appendChild(frozenEl); out.appendChild(tlLiveEl); }
+        tlLiveEl.innerHTML = live;
+        if (follow) out.scrollTop = out.scrollHeight;
+      } catch (e) { log("WARN", "timeline", "show: " + e); }
+    };
+    try {
+      var tlPlayer = $("player");
+      if (tlPlayer) tlPlayer.addEventListener("timeupdate", function () {
+        try {
+          var t = tlPlayer.currentTime || 0, p = tlPlayer.dataset.p;
+          var segs = document.querySelectorAll("#out .tl-seg[data-p]"), active = null;
+          for (var i = 0; i < segs.length; i++) {
+            var el = segs[i];
+            if (el.dataset.p !== p) { el.classList.remove("active"); continue; }
+            var s = +el.dataset.s, e = +el.dataset.e;
+            if (t >= s && t < e + 0.3) active = el;
+          }
+          for (var j = 0; j < segs.length; j++) {
+            if (segs[j] === active) segs[j].classList.add("active"); else segs[j].classList.remove("active");
+          }
+          // v1.4.2: keep the sentence being played inside the result scroll area (also after resizes or manual scrolls)
+          if (active) {
+            try {
+              var out = $("out");
+              var or = out.getBoundingClientRect(), ar = active.getBoundingClientRect();
+              if (or.height > 0 && (ar.top < or.top + 6 || ar.bottom > or.bottom - 6)) {
+                out.scrollTop += (ar.top - or.top) - 10;
+              }
+            } catch (e) {}
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+    function tlData() {
+      var parasOut = [], total = 0;
+      for (var pi = 0; pi < paras.length; pi++) {
+        var p = paras[pi]; if (!p || !p.length) continue;
+        var segs = tlSegments(p), items = [];
+        for (var si = 0; si < segs.length; si++) {
+          items.push({ startMs: Math.round(segs[si].start * 1000), endMs: Math.round(segs[si].end * 1000), text: segs[si].text });
+        }
+        if (!items.length) continue;
+        total += items.length;
+        parasOut.push({ index: parasOut.length, startMs: items[0].startMs, endMs: items[items.length - 1].endMs, segments: items });
+      }
+      return { paragraphs: parasOut, segmentCount: total };
+    }
+    window.__tinyasrTimelineData = function () { try { return tlData(); } catch (e) { return { paragraphs: [], segmentCount: 0 }; } };
+    window.__tinyasrGetTimelineEncoded = function () {
+      try { return encodeURIComponent(JSON.stringify(tlData())); } catch (e) { return ""; }
+    };
+    window.__tinyasrRecordingTimelineEncoded = function () {
+      try {
+        if (typeof recAudio === "undefined" || !recAudio || !recAudio.length) return encodeURIComponent("[]");
+        var list = [];
+        for (var pi = paras.length - 1; pi >= 0; pi--) {
+          if (paras[pi] && paras[pi].length) { list = tlSegments(paras[pi]); break; }
+        }
+        var items = [];
+        for (var i = 0; i < list.length; i++) items.push({ startMs: Math.round(list[i].start * 1000), endMs: Math.round(list[i].end * 1000), text: list[i].text });
+        return encodeURIComponent(JSON.stringify(items));
+      } catch (e) { return encodeURIComponent("[]"); }
+    };
+  })();
+
+  // ---- v1.5.0: last file-transcription result (state/text/timeline) for re-transcription ----
+  window.__tinyasrLastTranscription = null;
+  window.__tinyasrGetLastTranscriptionEncoded = function () {
+    try { return encodeURIComponent(JSON.stringify(window.__tinyasrLastTranscription || { state: "idle" })); } catch (e) { return ""; }
+  };
+
+  // Called by the native shell when the app leaves the foreground: stop recording safely and reset the UI.
+  window.__tinyasrNativeStopRecording = function (msg) {
+    try {
+      var was = (typeof recording !== "undefined" && recording) ? recording : null;
+      if (was) {
+        recording = null;
+        try { closeMic(was); } catch (e) { log('WARN', 'mic', 'stopRecording closeMic: ' + e); }
+        if (was.rec) was.rec.done = true;
+        try { if (typeof worker !== "undefined" && worker) worker.postMessage({ type: "stop" }); } catch (e) {}
+        try { $("mic").textContent = "● 开始录音"; $("mic").classList.remove("on"); } catch (e) {}
+        try { if (typeof busy === "function") busy(false); } catch (e) {}
+        try { $("save").hidden = true; } catch (e) {}
+        try { var pl = $("player"); if (pl) pl.pause(); } catch (e) {}
+        try { if (typeof status === "function") status(msg || "已停止。"); } catch (e) {}
+        log('INFO', 'mic', 'native foreground-loss stop: ' + (msg || ''));
+      }
+    } catch (e) { log('WARN', 'mic', 'native stop recording: ' + e); }
+    try { if (window.tinyasrAndroid && tinyasrAndroid.setRecordingActive) tinyasrAndroid.setRecordingActive(false); } catch (e) {}
+  };
+
+  // ---- v1.2 UI enhancements: recording state strip (timer + input level) and result card header ----
+  try {
+    var mainEl = document.querySelector("main");
+    var barEl = document.querySelector(".bar");
+    if (mainEl && barEl) {
+      var recEl = document.createElement("div");
+      recEl.id = "recState";
+      recEl.innerHTML = '<span class="dot"></span><span id="recTime">未录音</span><span id="recLevel"><i></i></span>';
+      mainEl.insertBefore(recEl, barEl);
+    }
+    var outEl = document.getElementById("out");
+    if (outEl && outEl.parentNode) {
+      var infoEl = document.createElement("div");
+      infoEl.id = "resultInfo";
+      infoEl.innerHTML = '<b>转写结果</b><span class="tl-hint">时间轴 · 点击时间回放</span><span id="charCount">0 字</span>';
+      outEl.parentNode.insertBefore(infoEl, outEl);
+    }
+    // Count characters from the finalized transcript (falls back to the visible text while transcribing).
+    var updateCharCount = function () {
+      var cc = document.getElementById("charCount");
+      if (!cc) return;
+      var n = 0;
+      try {
+        n = (typeof window.__tinyasrGetPlainText === "function") ? window.__tinyasrGetPlainText().length : 0;
+      } catch (e) { n = 0; }
+      if (!n) {
+        try {
+          var o = document.getElementById("out");
+          if (o && !o.querySelector(".empty")) n = (o.innerText || o.textContent || "").trim().length;
+        } catch (e) {}
+      }
+      cc.textContent = n + " 字";
+    };
+    window.__tinyasrUpdateCharCount = updateCharCount;
+    try {
+      var outNode = document.getElementById("out");
+      if (outNode && window.MutationObserver) {
+        new MutationObserver(updateCharCount).observe(outNode, { childList: true, subtree: true, characterData: true });
+      }
+    } catch (e) {}
+    var recStartedAt = 0, recWasActive = false;
+    setInterval(function () {
+      try {
+        var stateEl = document.getElementById("recState");
+        var timeEl = document.getElementById("recTime");
+        var levelEl = document.getElementById("recLevel");
+        if (!stateEl || !timeEl || !levelEl) return;
+        var active = false;
+        try { active = (typeof recording !== "undefined" && !!recording); } catch (e) {}
+        if (active) {
+          if (!recWasActive || !recStartedAt) recStartedAt = Date.now();
+          stateEl.classList.add("on");
+          var secs = Math.floor((Date.now() - recStartedAt) / 1000);
+          var mm = String(Math.floor(secs / 60)).padStart(2, "0");
+          var ss = String(secs % 60).padStart(2, "0");
+          timeEl.textContent = "录音中 " + mm + ":" + ss;
+          var peak = 0;
+          try {
+            if (typeof recAudio !== "undefined" && recAudio.length) {
+              var last = recAudio[recAudio.length - 1];
+              for (var li = 0; li < last.length; li += 4) { var v = Math.abs(last[li]); if (v > peak) peak = v; }
+            }
+          } catch (e) {}
+          var pct = Math.max(2, Math.min(100, Math.round(peak * 260)));
+          if (levelEl.firstChild) levelEl.firstChild.style.width = pct + "%";
+        } else {
+          stateEl.classList.remove("on");
+          timeEl.textContent = "未录音";
+          if (levelEl.firstChild) levelEl.firstChild.style.width = "0%";
+          recStartedAt = 0;
+        }
+        recWasActive = active;
+        updateCharCount();
+      } catch (e) {}
+    }, 250);
+    log('INFO', 'page', 'v1.2 ui enhancements installed');
+  } catch (e) { log('WARN', 'page', 'ui enhancement failed: ' + e); }
+
+  // ---- v1.2: import an audio/video file shared from another app (native copies it to /shared/import) ----
+  window.__tinyasrImportSharedFile = function (url, name, mime) {
+    log('INFO', 'share', 'import requested: ' + name + ' (' + mime + ')');
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      var ok = false;
+      try { ok = (typeof ready !== "undefined" && ready && typeof transcribeFile === "function"); } catch (e) {}
+      if (!ok) {
+        if (tries > 400) { clearInterval(timer); log('WARN', 'share', 'page not ready for shared file after 120s'); }
+        return;
+      }
+      clearInterval(timer);
+      fetch(url, { cache: "no-store" }).then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.blob();
+      }).then(function (blob) {
+        var f = new File([blob], name || "shared_audio", { type: mime || blob.type || "application/octet-stream" });
+        log('INFO', 'share', 'importing shared file: ' + f.name + ' (' + f.size + ' bytes)');
+        try { if (typeof status === "function") status('正在导入分享的文件…'); } catch (e) {}
+        transcribeFile(f);
+      }).catch(function (e) {
+        log('ERROR', 'share', 'import failed: ' + e);
+        try { window.__tinyasrLastTranscription = { state: "error", lang: "", text: "", timeline: null, error: String(e && e.message || e) }; } catch (x) {}
+        try { if (typeof status === "function") status('导入分享文件失败：' + e.message); } catch (x) {}
+      });
+    }, 300);
+  };
+})();
+</script>
+</body>"""
+    html = must_replace(html, "</body>", helper)
+
+    open(os.path.join(dst_web, "index.html"), "w", encoding="utf-8", newline="\n").write(html)
+
+    for name in ("tinyasr.wasm", "tinyasr-relaxed.wasm"):
+        shutil.copyfile(os.path.join(src_web, name), os.path.join(dst_web, name))
+
+    print("web assets prepared at", dst_web)
+    for f in sorted(os.listdir(dst_web)):
+        print("  %-24s %8d bytes" % (f, os.path.getsize(os.path.join(dst_web, f))))
+
+if __name__ == "__main__":
+    main()
