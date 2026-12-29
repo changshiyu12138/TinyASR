@@ -30,13 +30,14 @@ EXPECTED_PERMISSIONS = {
     "android.permission.RECORD_AUDIO",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.POST_NOTIFICATIONS",
 }
 MODEL_EXTS = (".tzf", ".gz", ".onnx", ".bin", ".tpar")
 REQUIRED_CLASSES = [
     "MainActivity", "WebAssetServer", "RecordingStore", "RecordingProvider",
     "SubtitleFormatter", "RecordingNaming", "ResumePlanner", "QuotaPlanner",
-    "PcmResampler", "NativeMic", "BackgroundRecordingService", "AppSettings",
+    "PcmResampler", "NativeMic", "BackgroundRecordingService", "DownloadService", "AppSettings",
     "AllowedModels", "DiagLog",
 ]
 REQUIRED_ASSETS = [

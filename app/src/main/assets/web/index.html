@@ -441,9 +441,14 @@ const MODELS = [
 async function fetchModelFile(name) {
   const r = await fetch(name + ".gz");
   if (r.ok) return r;
+  let gzDetail = "";
+  try { gzDetail = (await r.text()).trim(); } catch (e) {}
+  if (r.status !== 404) throw new Error(gzDetail || `${name}.gz: ${r.status} ${r.statusText}`);
   const plain = await fetch(name);
-  if (!plain.ok) throw new Error(`${name}: ${plain.status} ${plain.statusText}`);
-  return plain;
+  if (plain.ok) return plain;
+  let plainDetail = "";
+  try { plainDetail = (await plain.text()).trim(); } catch (e) {}
+  throw new Error(plainDetail || gzDetail || `${name}: ${plain.status} ${plain.statusText}`);
 }
 // gzip data unpacked; anything else as it is (a plain file, or one the server already unpacked: Content-Encoding)
 async function gunzip(buf) {
@@ -605,7 +610,7 @@ function getModel(i) {
       dl.innerHTML = `正在加载 ${esc(M.name)} 模型…`;
       const buf = await gunzip(await new Blob(parts).arrayBuffer());
       worker.postMessage({ type: "model", file: M.file, buf }, [buf]);
-    } catch (err) { dl.innerHTML = `模型下载失败（${esc(M.file)}）：${esc(err.message)}。请检查网络后重试。`; }
+    } catch (err) { dl.innerHTML = `模型下载失败（${esc(M.file)}）：${esc(err.message)}${/存储|空间|storage|Wi‑Fi|wifi|取消|cancel|无网络|no network/i.test(String(err.message)) ? "" : "。请检查网络后重试"}`; }
   })();
   return p;
 }

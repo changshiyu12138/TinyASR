@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.StatFs;
 import android.os.SystemClock;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -67,6 +68,8 @@ final class WebAssetServer {
     /** Attempts per source for transient network failures (429 chatty mirrors, 5xx, resets). */
     private static final int SOURCE_ATTEMPTS = 3;
     private static final long RETRY_BACKOFF_MS = 1500L;
+    /** Extra free space required on top of the model size before starting a network download (v1.6.0). */
+    private static final long SPACE_MARGIN_BYTES = 16L * 1024L * 1024L;
 
     private static final String CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; "
             + "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -91,6 +94,8 @@ final class WebAssetServer {
     private final Map<String, DlState> states = new java.util.concurrent.ConcurrentHashMap<>();
     private boolean clearing = false;
     private volatile String sharedMime = "application/octet-stream";
+    /** Latest server instance, used by the download foreground service to poll/act on active downloads. */
+    private static volatile WebAssetServer current;
 
     private static final class ModelMeta {
         final long size;
@@ -103,7 +108,7 @@ final class WebAssetServer {
 
     /** Progress/state of one model file, polled by the in-app "下载与缓存" page. */
     static final class DlState {
-        static final int IDLE = 0, RUNNING = 1, DONE = 2, FAILED = 3, CANCELLED = 4;
+        static final int IDLE = 0, RUNNING = 1, DONE = 2, FAILED = 3, CANCELLED = 4, PAUSED = 5;
         final String name;
         volatile int status = IDLE;
         volatile long got;
@@ -119,6 +124,7 @@ final class WebAssetServer {
                 case DONE: return "已完成";
                 case FAILED: return "失败";
                 case CANCELLED: return "已取消";
+                case PAUSED: return "已暂停";
                 default: return "未开始";
             }
         }
@@ -127,10 +133,18 @@ final class WebAssetServer {
     private static final class DownloadHandle {
         final String name;
         volatile boolean cancelled;
+        volatile boolean paused;
+        final Object pauseLock = new Object();
         volatile HttpURLConnection conn;
         DownloadHandle(String name) { this.name = name; }
+        void setPaused(boolean value) {
+            paused = value;
+            synchronized (pauseLock) { pauseLock.notifyAll(); }
+        }
         void cancel() {
             cancelled = true;
+            paused = false;
+            synchronized (pauseLock) { pauseLock.notifyAll(); }
             HttpURLConnection c = conn;
             if (c != null) {
                 try { c.disconnect(); } catch (Throwable ignored) { }
@@ -144,6 +158,12 @@ final class WebAssetServer {
         this.allowedModels = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(AllowedModels.FILES)));
         loadManifest();
         cleanupStaleParts();
+        current = this;
+    }
+
+    /** Latest server instance (or null before the activity created one). */
+    static WebAssetServer getCurrent() {
+        return current;
     }
 
     private void loadManifest() {
@@ -283,7 +303,7 @@ final class WebAssetServer {
         synchronized (stateLock) {
             while (true) {
                 if (clearing) {
-                    return textResponse(503, "Service Unavailable", "model cache is being cleared; please retry");
+                    return textResponse(503, "Service Unavailable", "模型缓存正在清理，请稍后重试");
                 }
                 if (dest.isFile() && dest.length() > 0) {
                     if (verifyCached(dest, name, meta)) {
@@ -309,7 +329,7 @@ final class WebAssetServer {
                     stateLock.wait(300);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    return textResponse(503, "Service Unavailable", "interrupted while waiting for download");
+                    return textResponse(503, "Service Unavailable", "等待下载时被中断，请重试");
                 }
             }
         }
@@ -318,17 +338,35 @@ final class WebAssetServer {
         try {
             if (!hasUsableNetwork()) {
                 notifyNetworkProblem("当前无网络连接，无法下载模型；请联网后重试");
-                return textResponse(503, "Service Unavailable", "no network connection; model not downloaded yet: " + name);
+                return textResponse(503, "Service Unavailable", "当前无网络连接，无法下载模型（" + name + "）；请联网后重试");
             }
             if (AppSettings.wifiOnly(appContext) && !isUnmeteredNetwork()) {
                 DiagLog.w("model", "wifi-only is enabled and the active network is metered; refusing " + name);
                 notifyNetworkProblem("已开启“仅 Wi‑Fi 下载”：当前是移动网络，已暂停下载模型");
-                return textResponse(503, "Service Unavailable", "wifi-only mode: waiting for an unmetered network");
+                return textResponse(503, "Service Unavailable", "已开启“仅 Wi‑Fi 下载”：当前不是 Wi‑Fi/未计量网络，请连接 Wi‑Fi 或到“下载与缓存”关闭该限制后重试");
+            }
+            // v1.6.0: check free space before opening a network download (resumable .part still needs the
+            // remaining bytes, and verification/quota sidecars need a little headroom).
+            try {
+                long freeBytes = new StatFs(modelsDir.getAbsolutePath()).getAvailableBytes();
+                long needBytes = meta.size + SPACE_MARGIN_BYTES;
+                if (freeBytes < needBytes) {
+                    String msg = String.format(Locale.US,
+                            "存储空间不足：下载 %s 需要约 %.1f MiB（含 16 MiB 安全余量），当前可用 %.1f MiB；请清理存储后重试",
+                            name, needBytes / 1048576.0, freeBytes / 1048576.0);
+                    DiagLog.w("model", "insufficient storage for " + name + ": free=" + freeBytes + ", need=" + needBytes);
+                    notifyNetworkProblem("存储空间不足，无法下载模型；请清理存储后重试");
+                    return textResponse(507, "Insufficient Storage", msg);
+                }
+            } catch (Throwable t) {
+                DiagLog.w("model", "storage precheck skipped for " + name + ": " + t);
             }
             if (!modelsDir.isDirectory() && !modelsDir.mkdirs()) {
                 DiagLog.e("model", "cannot create model cache dir " + modelsDir);
-                return textResponse(500, "Internal Server Error", "cannot create model cache directory");
+                return textResponse(500, "Internal Server Error", "无法创建模型缓存目录");
             }
+            // v1.6.0: mirror this download in an ongoing notification and keep the process alive in background.
+            DownloadService.ensureRunning(appContext);
 
             Exception last = null;
             outer:
@@ -467,13 +505,13 @@ final class WebAssetServer {
             }
 
             if (handle.cancelled) {
-                DiagLog.i("model", "download cancelled: " + name);
+                DiagLog.i("model", "下载已取消：" + name);
                 return textResponse(503, "Service Unavailable", "download cancelled: " + name);
             }
             String detail = last == null ? "network error" : String.valueOf(last.getMessage());
             DiagLog.e("model", "all sources failed for " + name + ": " + detail);
             notifyNetworkProblem("模型下载失败，请检查网络后重试");
-            return textResponse(502, "Bad Gateway", "model download failed: " + name + " (" + detail + ")");
+            return textResponse(502, "Bad Gateway", "模型下载失败（" + name + "）：" + detail);
         } finally {
             if (!streamingStarted) finishHandle(handle);
         }
@@ -594,6 +632,23 @@ final class WebAssetServer {
                 while ((n = in.read(buf)) != -1) {
                     if (handle.cancelled) throw new IOException("download cancelled by user");
                     if (n == 0) continue;
+                    if (handle.paused) {
+                        st.status = DlState.PAUSED;
+                        st.updatedAt = System.currentTimeMillis();
+                        synchronized (handle.pauseLock) {
+                            while (handle.paused && !handle.cancelled) {
+                                try {
+                                    handle.pauseLock.wait(500);
+                                } catch (InterruptedException ie) {
+                                    Thread.currentThread().interrupt();
+                                    throw new IOException("download interrupted");
+                                }
+                            }
+                        }
+                        if (handle.cancelled) throw new IOException("download cancelled by user");
+                        st.status = DlState.RUNNING;
+                        st.updatedAt = System.currentTimeMillis();
+                    }
                     fs.write(buf, 0, n);
                     md.update(buf, 0, n);
                     try {
@@ -728,6 +783,47 @@ final class WebAssetServer {
     boolean isDownloading(String name) {
         synchronized (stateLock) {
             return activeDownloads.containsKey(name);
+        }
+    }
+
+    /** True while a download is in flight and paused by the user (v1.6.0). */
+    boolean isPaused(String name) {
+        synchronized (stateLock) {
+            DownloadHandle h = activeDownloads.get(name);
+            return h != null && h.paused;
+        }
+    }
+
+    /** Pauses one in-flight download without releasing the upstream connection or the .part file. */
+    boolean pauseDownload(String name) {
+        DownloadHandle h;
+        synchronized (stateLock) { h = activeDownloads.get(name); }
+        if (h == null || h.cancelled) return false;
+        h.setPaused(true);
+        DlState st = stateFor(name);
+        st.status = DlState.PAUSED;
+        st.updatedAt = System.currentTimeMillis();
+        DiagLog.i("model", "download paused by user: " + name);
+        return true;
+    }
+
+    /** Continues a paused download on the same connection (v1.6.0). */
+    boolean resumeDownload(String name) {
+        DownloadHandle h;
+        synchronized (stateLock) { h = activeDownloads.get(name); }
+        if (h == null || h.cancelled || !h.paused) return false;
+        h.setPaused(false);
+        DlState st = stateFor(name);
+        st.status = DlState.RUNNING;
+        st.updatedAt = System.currentTimeMillis();
+        DiagLog.i("model", "download resumed by user: " + name);
+        return true;
+    }
+
+    /** True while at least one download is active (running or paused). */
+    boolean hasActiveDownloads() {
+        synchronized (stateLock) {
+            return !activeDownloads.isEmpty();
         }
     }
 

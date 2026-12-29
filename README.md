@@ -1,18 +1,29 @@
-# TinyASR 安卓版 v1.5.1（非官方 Android 客户端，GPL-3.0-or-later）
+# TinyASR 安卓版 v1.6.0（非官方 Android 客户端，GPL-3.0-or-later）
 
-基于 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) 官方 WebAssembly 引擎与网页演示封装的原生 Android 应用：**离线语音转文字**、**自动检测语言并按需下载模型（APK 不内置模型）**、**一键复制转写 / 编辑粘贴**、**其他应用分享音频直接转写**、**录音计时与电平**、**深色模式**、**模型缓存管理**、**诊断日志**、**原生录音回退（鸿蒙 / 卓易通）**、**录音文件管理（保存 WAV / 录音库 / 分享 / 导出 / 重命名 / 删除 / 自动保存）**、**转写时间轴与字幕（句级起止时间 / 点击回放 / SRT、VTT 导出与分享）**、**内置录音播放器（逐句时间轴跳转）**、**转写版本 / 重新转写已保存 WAV**、**批量字幕（全部片段 ZIP / 合并 SRT）与字幕文件分享**、**识别上下文（热词 / 术语偏置）**，以及 **版本更新信息 / 开源许可 / 隐私政策** 查看。
+基于 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) 官方 WebAssembly 引擎与网页演示封装的原生 Android 应用：**离线语音转文字**、**自动检测语言并按需下载模型（APK 不内置模型）**、**一键复制转写 / 编辑粘贴**、**其他应用分享音频直接转写**、**录音计时与电平**、**深色模式**、**模型缓存管理**、**诊断日志**、**原生录音回退（鸿蒙 / 卓易通）**、**录音文件管理（保存 WAV / 录音库 / 分享 / 导出 / 重命名 / 删除 / 自动保存）**、**转写时间轴与字幕（句级起止时间 / 点击回放 / SRT、VTT 导出与分享）**、**内置录音播放器（逐句时间轴跳转）**、**转写版本 / 重新转写已保存 WAV**、**批量字幕（全部片段 ZIP / 合并 SRT）与字幕文件分享**、**识别上下文（热词 / 术语偏置）**、**下载通知与暂停/继续、剩余空间检查**、**首启失败页与三步引导**，以及 **版本更新信息 / 开源许可 / 隐私政策** 查看。
 
 > 非官方客户端，与 Telegram 及上游作者无隶属或背书关系。本应用与其分发的 TinyASR 引擎/模型均适用 **GPL-3.0-or-later**；第三方组件（Silero VAD、Whisper-tiny encoder、YODAS v3 等）通知见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 安装包（当前交付）
 
-- **APK**：`dist/TinyASR-Android-1.5.1.apk`
-- **版本**：1.5.1（versionCode 12）；与 1.1.x 使用同一签名证书，可直接覆盖安装并保留模型缓存、设置、已保存录音、时间轴、转写版本与已保存的识别上下文
-- **大小 / SHA-256**：866,734 字节（0.83 MiB）/ `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`（同一源码两次构建字节一致）
+- **APK**：`dist/TinyASR-Android-1.6.0.apk`
+- **版本**：1.6.0（versionCode 13）；与 1.1.x 使用同一签名证书，可直接覆盖安装并保留模型缓存、设置、已保存录音、时间轴、转写版本与已保存的识别上下文
+- **大小 / SHA-256**：874,926 字节（0.83 MiB）/ `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`（同一源码两次构建字节一致）
 - **包名**：`com.tinyasr.mobile`
 - **签名证书 SHA-256**：`b2f7280033e7a71af466f9129d1d3188e5d1d2434ffaf0508fcaec12994f65c7`（本地自签，v2+v3 验证通过）
 - **系统要求**：Android 8.0+（minSdk 26，targetSdk 35）；系统 WebView 需支持 WebAssembly SIMD 与 `DecompressionStream`（Chromium/WebView 91+，建议 110+）
-- **权限**：`INTERNET`、`ACCESS_NETWORK_STATE`、`RECORD_AUDIO`；可选后台录音模式另需 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MICROPHONE`、`POST_NOTIFICATIONS`（默认“停止录音”时不会使用）。`allowBackup=false`、`usesCleartextTraffic=false`，无存储权限
+- **权限**：`INTERNET`、`ACCESS_NETWORK_STATE`、`RECORD_AUDIO`；可选后台录音模式另需 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MICROPHONE`、`POST_NOTIFICATIONS`（默认“停止录音”时不会使用）；v1.6.0 新增 `FOREGROUND_SERVICE_DATA_SYNC`（仅模型/组件下载期间运行 dataSync 前台服务并显示进度通知）。`allowBackup=false`、`usesCleartextTraffic=false`，无存储权限
+
+## v1.6.0 更新（详见 [CHANGELOG.md](CHANGELOG.md)，或应用内“菜单 → 功能与更新”）
+
+- **下载通知（前台服务）**：模型/组件下载时启动 `DownloadService`（`dataSync` 前台服务），通知栏显示进度（单文件文件名 + MiB/百分比；多文件聚合），提供 **暂停 / 继续 / 取消下载** 动作；点击通知返回应用。完成后通知与服务自动移除。
+- **下载暂停 / 继续**：下载管理器每个活动任务新增“暂停 / 继续”按钮；暂停保留上游连接与 `.part`、进度冻结，继续后同一连接恢复；取消/断线仍可依靠 `.part` 断点续传。应用切后台时不再暂停页面（WebView 保持读取 fetch 响应），下载由前台服务保持运行。
+- **剩余空间前置检查**：开始网络下载前检查缓存分区可用空间，要求“文件大小 + 16 MiB”安全余量；不足时返回 HTTP 507 与中文可读提示，记录日志并弹提示；页面优先显示 `.gz` 请求的错误响应体，无网络/仅 Wi‑Fi/存储不足等错误不再误加“请检查网络后重试”。
+- **首启失败页**：页面启动失败或模型下载失败时弹出原生“首次准备未完成 / 模型、组件准备失败”对话框，显示错误摘要与建议，并提供 **重试**（重新加载页面）、**网络设置**（系统无线设置）、**离线说明**（首次准备、下载与存储、离线使用与隐私）。
+- **三步首启引导**：① 准备模型/网络/存储与下载管理；② 麦克风权限与 WebView/原生采集回退；③ 开始使用、分享导入、隐私与后台策略；支持“下一步 / 跳过 / 完成”，完成后可“查看功能清单”，只显示一次。
+- **权限**：仅新增 `FOREGROUND_SERVICE_DATA_SYNC`（下载通知前台服务）。首次下载且尚未授予通知权限时会请求 `POST_NOTIFICATIONS`（Android 13+）；拒绝通知权限时下载仍可继续，只是不显示通知。
+- **验证**：`test_web_patch.py` 必需标记 **40** + 9 禁止，页面 93,148 字节 / `7186829c…`；JVM **110 项断言**；E2E 原有断言全部通过；`tools/ci.ps1 -CheckRepro` 通过（两次构建一致，最终 APK **874,926 字节** / `9644ca76…`，32 条目、7 权限、v2+v3 签名、`APK_CHECK_OK`）。模拟器实测：下载 `en-ru-uk.tzf.gz`（33,400,935 字节）时通知栏显示 7%→94% 与“暂停/取消下载”，暂停后变“继续/取消下载”，继续后 100% 并自动移除通知与服务；应用内暂停/继续同样通过；清空数据断网启动出现“首次准备未完成”失败页，离线说明与三步引导（1/3→2/3→3/3→完成）正常；恢复 Wi‑Fi 后“重试”重新加载并下载基础组件到“准备就绪”。
+- **真机 47 项**（新增下载通知/暂停/存储不足/首启失败页等 8 项）仍待实体设备：见 [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md)。
 
 ## v1.5.1 更新（详见 [CHANGELOG.md](CHANGELOG.md)，或应用内“菜单 → 功能与更新”）
 
@@ -112,7 +123,7 @@
 - **诊断日志**：改为单写线程 + 有界队列异步落盘；页面日志限频（20 行/秒）；查看/复制/保存改后台线程（保存时提示“正在保存日志…”）；崩溃堆栈同步落盘；显示时清理控制字符；仍支持查看、复制、保存到 `下载/TinyASR/tinyasr-log-时间.txt`、清空。
 - **WebView 加固**：CSP（`Content-Security-Policy`，Meta + 响应头）；拦截并记录任何非本地主机的页面请求（外部链接仅通过系统浏览器打开）；显式关闭 file URL 跨域/保存表单/定位/数据库，开启 Safe Browsing；JS 桥仅保留 `log/startNativeMic/stopNativeMic/setRecordingActive`，并校验受信页面；移除未使用桥方法；复制文本在 Android 13+ 标记为敏感剪贴板内容。
 - **界面小改**：隐藏网页中与原生顶栏重复的标题/副标题；模型下拉框与下载/加载状态使用中文模型名（38 个映射）；右上角“诊断”按钮 48dp 高；副标题标注“非官方客户端”。
-- **工程**：版本号仅读自 `PackageManager`；构建脚本版本默认 1.2.1 / 5，签名参数仅从 `TINYASR_KS_PATH` / `TINYASR_KS_PASS` / `TINYASR_KEY_ALIAS` 环境变量或显式参数读取，**不再自动生成或保存密钥**；构建时自动同步许可/隐私/更新日志文档到 assets；`OPTIMIZATION-PLAN.md` 作为**实施台账**记录逐条问题的状态（当前 52 条：24 已完成 / 23 部分完成 / 5 待办）与剩余路线（下载管理器、首启引导、测试与 CI、历史/导出、v2.0 原生引擎）。
+- **工程**：版本号仅读自 `PackageManager`；构建脚本版本当时默认 1.2.1 / 5（v1.6.0 现为 1.6.0 / 13），签名参数仅从 `TINYASR_KS_PATH` / `TINYASR_KS_PASS` / `TINYASR_KEY_ALIAS` 环境变量或显式参数读取，**不再自动生成或保存密钥**；构建时自动同步许可/隐私/更新日志文档到 assets；`OPTIMIZATION-PLAN.md` 作为**实施台账**记录逐条问题的状态（v1.2.1 时统计 52 条：24 已完成 / 23 部分完成 / 5 待办；v1.6.0 当前为 28 已完成 / 21 部分完成 / 3 待办）与剩余路线（下载管理器、首启引导、测试与 CI、历史/导出、v2.0 原生引擎）。
 
 ## 功能清单
 
@@ -128,15 +139,15 @@
 | 深色模式 | 跟随系统深/浅色，界面与页面同步（v1.2.0） |
 | 后台录音策略 | 切后台时“停止录音”（默认）或“继续录音（前台服务 + 通知）”（v1.2.1） |
 | 功能与更新查询 | 菜单内查看版本更新信息、功能清单、后台录音说明（v1.2.1） |
-| 下载管理 | 进度/取消/断点续传/按项删除/缓存上限/仅 Wi‑Fi（v1.3.0） |
-| 首启引导 | 首次打开三步说明（v1.3.0） |
+| 下载管理 | 进度/取消/暂停/继续/断点续传/按项删除/缓存上限/仅 Wi‑Fi；系统通知栏进度与暂停/继续/取消；下载前剩余空间检查（v1.3.0 / v1.6.0） |
+| 首启引导 | 首次打开三步引导（准备模型/麦克风/开始使用，v1.3.0→v1.6.0 分步改进）；首启或模型下载失败时原生失败页（重试 / 网络设置 / 离线说明，v1.6.0） |
 | 录音文件保存 | 录音保存为 WAV（16 kHz 单声道 16-bit）到应用私有目录；默认手动保存，可开启停止后自动保存（v1.4.0） |
 | 录音库 | 内置播放器（逐句时间轴、点击跳句、高亮当前句）/ 重新转写（WAV）与转写版本（最多 10 个，切换 / 删除旧版）/ 分享 WAV 与 .txt / 导出到“音乐/TinyASR” / 重命名 / 删除 / 清理；可设保留条数（默认 100，超出自动删最旧）；可导出与分享字幕（v1.4.0–v1.5.0） |
 | 转写版本 / 重新转写 | 对已保存 WAV 重新转写并追加为新版本（旧版本与音频保留，当前页面结果会被替换）；最多保留 10 个版本，可切换当前版本或删除旧版本；旧 `.json` 自动迁移（v1.5.0） |
 | 转写时间轴 | 结果按句显示起止时间，点击时间/文字回放，播放中高亮当前句并自动滚动到可见区；“识别中”实时行；底部“时间轴”按钮（v1.4.1 / v1.4.2） |
 | 字幕导出 / 分享 | 菜单或底部“时间轴”：复制带时间轴文本、导出当前片段 SRT / VTT 到“下载/TinyASR”、分享字幕（文本或 `.srt`/`.vtt` 文件）、导出全部片段字幕 ZIP、导出按片段顺序合并的 SRT（段间 500 ms）；录音库条目支持复制 / 导出 / 分享字幕（v1.4.1 / v1.4.2 / v1.5.0） |
 | 内置录音播放 | 录音库“播放 / 时间轴”：MediaPlayer 播放 WAV、进度条、逐句时间轴点击跳转与高亮、旧录音兼容（v1.4.2） |
-| 发布门禁 / 可复现构建 | `tools/ci.ps1` 一条命令跑补丁契约（39 必需 + 9 禁止标记）、110 项断言、E2E（含结果状态/上下文路径）、构建与 APK 校验；`-CheckRepro` 验证两次构建字节一致；`DEVICE-VALIDATION.md` 真机清单（39 项待执行）（v1.4.3–v1.5.1） |
+| 发布门禁 / 可复现构建 | `tools/ci.ps1` 一条命令跑补丁契约（40 必需 + 9 禁止标记）、110 项断言、E2E、构建与 APK 校验；`-CheckRepro` 验证两次构建字节一致；`DEVICE-VALIDATION.md` 真机清单（47 项待执行）（v1.4.3–v1.6.0） |
 | 复制转写 | 底部“复制转写”一键把全文（含段落）写入剪贴板，Android 13+ 标为敏感内容 |
 | 编辑 / 粘贴 | “编辑 / 粘贴”弹窗中粘贴剪贴板、编辑后“复制全部”；转写区文字也可长按选择 |
 | 模型缓存 | 底部“模型缓存”查看文件与占用；可“清除全部”（同时清理 `.verified`/`.part`） |
@@ -164,8 +175,8 @@
 
 ## 使用说明（鸿蒙 / 卓易通排查）
 
-1. 安装 `dist/TinyASR-Android-1.5.1.apk`（可直接覆盖 1.1.x–1.5.0；旧缓存、设置、已保存录音、时间轴、转写版本与识别上下文保留，旧录音无时间轴数据）。
-2. 首次联网打开：“正在加载基础组件…”→ 自动下载并校验 6.23 MiB 组件 → “准备就绪”。
+1. 安装 `dist/TinyASR-Android-1.6.0.apk`（可直接覆盖 1.1.x–1.5.1；旧缓存、设置、已保存录音、时间轴、转写版本与识别上下文保留，旧录音无时间轴数据）。
+2. 首次联网打开：“正在加载基础组件…”→ 自动下载并校验 6.23 MiB 组件 → “准备就绪”。首次使用会显示 3 步引导；若网络不可用或下载失败，会弹出“首次准备未完成”失败页，可点“重试”“网络设置”或“离线说明”。模型下载期间可在通知栏查看进度并暂停/继续/取消（Android 13+ 首次下载会请求通知权限）。
 3. 保持“自动检测语言（推荐）”或选择语言，点击“● 开始录音”，首次授权麦克风。
    - 普通设备走 WebView 采集；若 WebView 无法启动音频（如鸿蒙卓易通报 `Could not start audio source`），应用会自动尝试默认参数，仍失败则改用原生 `AudioRecord` 采集（日志会记录每次尝试与结果）。
 4. 说话后点“■ 停止”，转写完成可“复制转写”或“编辑 / 粘贴”。结果按句显示起止时间：点击时间或文字可从该处回放，播放中高亮当前句；需要字幕时点底部“时间轴”（或“菜单 → 转写时间轴”）：复制带时间轴文本、导出 SRT/VTT 到“下载/TinyASR”或分享字幕文本。需要保留声音时，点“菜单 → 录音文件 → 保存本次录音”（或先在“录制与后台设置 → 录音文件设置”开启“录音结束后自动保存”）；在录音库中可**内置播放（逐句时间轴、点击跳句、高亮当前句）**、**重新转写（WAV）**与**转写版本管理（切换当前版本 / 删除旧版本，最多保留 10 个）**、分享 WAV / 转写文本 / 字幕（文本或 `.srt`/`.vtt` 文件）、导出字幕、导出到“音乐/TinyASR”、重命名、删除与清理。底部“时间轴”还可导出全部片段字幕 ZIP 与合并 SRT。
@@ -177,13 +188,14 @@
 
 ```
 D:\codes\tinyasr-android\
-├─ dist\TinyASR-Android-1.5.1.apk          # 当前交付安装包（旧版在 dist\old\）
+├─ dist\TinyASR-Android-1.6.0.apk          # 当前交付安装包（旧版在 dist\old\）
 ├─ build-apk.ps1                            # 无 Gradle 构建：同步文档 → aapt2 → javac → d8 → zipalign → apksigner
 ├─ app\src\main\
 │  ├─ AndroidManifest.xml
 │  ├─ java\com\tinyasr\mobile\
-│  │  ├─ MainActivity.java                  # WebView/权限/文件选择/复制粘贴/编辑/诊断/关于/版本更新/生命周期停录/录音库/时间轴字幕/内置播放器/重新转写/批量字幕/字幕文件分享/识别上下文设置
-│  │  ├─ WebAssetServer.java                # 本地资产 + 模型下载/清单校验/单飞/取消/缓存清理/外部请求拦截
+│  │  ├─ MainActivity.java                  # WebView/权限/文件选择/复制粘贴/编辑/诊断/关于/版本更新/生命周期停录/录音库/时间轴字幕/内置播放器/重新转写/批量字幕/字幕文件分享/识别上下文设置/首启失败页与三步引导
+│  │  ├─ WebAssetServer.java                # 本地资产 + 模型下载/清单校验/单飞/取消/暂停/继续/空间预检/缓存清理/外部请求拦截
+│  │  ├─ DownloadService.java               # v1.6.0：dataSync 前台服务，通知栏下载进度与暂停/继续/取消
 │  │  ├─ AllowedModels.java                 # 41 个模型文件名白名单
 │  │  ├─ AppSettings.java                   # v1.5.1：新增识别上下文（标题/说明/相关文本/强度，上限与校验）
 │  │  ├─ DiagLog.java                       # 异步日志（单写线程+有界队列）、限频、滚动、导出、脱敏显示
@@ -199,12 +211,12 @@ D:\codes\tinyasr-android\
 │  └─ res\                                  # 布局/主题/字符串/图标
 ├─ tools\
 │  ├─ ci.ps1                                 # v1.4.3：发布门禁（补丁契约→单测→E2E→构建/可复现→APK 校验）
-│  ├─ test_web_patch.py                     # v1.4.3–1.5.1：Web 补丁契约与确定性生成检查（39 必需 + 9 禁止标记）
+│  ├─ test_web_patch.py                     # v1.4.3–1.6.0：Web 补丁契约与确定性生成检查（40 必需 + 9 禁止标记）
 │  ├─ check_apk.py                          # v1.4.3：APK 发布校验（版本/权限/provider/签名/资产/文档/dex）
 │  ├─ run-java-tests.ps1                    # 无设备自动化测试（重采样/续传/淘汰/录音命名/字幕 110 项 + 清单检查）
 │  ├─ check_manifest.py                     # 模型清单与白名单/版本一致性校验
 │  ├─ java-tests\                           # 纯 JVM 单测（PcmResampler/ResumePlanner/QuotaPlanner/RecordingNaming/Subtitle）
-│  ├─ prepare_web_assets.py                 # 生成 assets/web（CSP/中文化/麦克风回退/诊断/时间轴/字幕 helper/结果状态/上下文 Worker 补丁与 helper）
+│  ├─ prepare_web_assets.py                 # 生成 assets/web（CSP/中文化/麦克风回退/诊断/时间轴/字幕 helper/结果状态/上下文 Worker 补丁/下载错误体读取）
 │  ├─ build_model_manifest.py               # 从固定 HF 快照生成 model-manifest.json
 │  ├─ generate_icons.py                     # 图标
 │  ├─ package_apk.py                        # 写入 classes.dex（固定条目时间戳 1980-01-01，可复现）
@@ -215,8 +227,8 @@ D:\codes\tinyasr-android\
 ├─ PRIVACY.md                               # 隐私政策（本地处理、权限、网络、日志）
 ├─ LICENSE                                  # GPL-3.0-or-later（上游 LICENSE 文本）
 ├─ OPTIMIZATION-PLAN.md                     # 代码审计 + 实施状态台账（逐条状态、剩余路线、代码索引）
-├─ TEST-REPORT.md                           # v1.5.1 验证记录（含历史版本）
-├─ DEVICE-VALIDATION.md                     # v1.5.1：真机验证清单（39 项，待实体设备执行）
+├─ TEST-REPORT.md                           # v1.6.0 验证记录（含历史版本）
+├─ DEVICE-VALIDATION.md                     # v1.6.0：真机验证清单（47 项，待实体设备执行）
 └─ .gitignore                               # 忽略 build/、dist/old/、*.idsig、keystore/、*.jks、samples/ 等
 ```
 
@@ -240,21 +252,22 @@ powershell -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro
 # 等价的分步命令：
 powershell -ExecutionPolicy Bypass -File tools\run-java-tests.ps1   # 110 项断言 + 清单一致性
 powershell -ExecutionPolicy Bypass -File build-apk.ps1
-# 产物：dist\TinyASR-Android-1.5.1.apk（脚本会校验 APK 签名、zipalign 并输出 SHA-256）
+# 产物：dist\TinyASR-Android-1.6.0.apk（脚本会校验 APK 签名、zipalign 并输出 SHA-256）
 ```
 
 - 构建脚本会把根目录的 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`CHANGES.md`、`PRIVACY.md`、`CHANGELOG.md` 同步进 `assets/licenses/`（`tinyasr-LICENSE.txt` 为 GPL 文本）。
-- 版本号默认 1.5.1 / 12，可用 `-VersionName/-VersionCode` 覆盖；应用内版本显示读自 `PackageManager`，无需改 Java 代码。`build-apk.ps1` 写入 `classes.dex` 时使用固定 ZIP 时间戳，同一环境与密钥下两次构建字节一致（已由 `ci.ps1 -CheckRepro` 验证）。
+- 版本号默认 1.6.0 / 13，可用 `-VersionName/-VersionCode` 覆盖；应用内版本显示读自 `PackageManager`，无需改 Java 代码。`build-apk.ps1` 写入 `classes.dex` 时使用固定 ZIP 时间戳，同一环境与密钥下两次构建字节一致（已由 `ci.ps1 -CheckRepro` 验证）。
 - 若换机器需要重新接受 SDK 许可并安装：`sdkmanager --sdk_root=D:\tools\android-sdk "platforms;android-35" "build-tools;35.0.0"`。
 
 ## 对官方 Web 页面的修改（详见 CHANGES.md）
 
-由 `tools/prepare_web_assets.py` 生成：中文化（按钮/状态/无声音提示/模型中文名）、移动端样式与文本选择、强制浅色主题、隐藏网页重复标题；新增 CSP；隐藏不可用的“保存音频”；移除 Service Worker 分支；注入转写文本 helper、诊断转发（错误/状态/下载进度折叠）、`openMic/closeMic` 三级麦克风回退、`setRecordingActive`、`__tinyasrNativeStopRecording`。v1.4.0 另注入录音 WAV 导出 helper（`__tinyasrRecordingMeta` / `__tinyasrStartWavPrep` / `__tinyasrWavStatus` / `__tinyasrWavChunk` / `__tinyasrClearWav`）并在 `stopMic()` 通知原生 `onRecordingStopped`（详见 CHANGES.md）。v1.4.1 另以注入脚本覆盖 `renderFrozen()`/`show()` 实现时间轴渲染（句级时间标签、识别中行、播放高亮），并注入 `__tinyasrTimelineData` / `__tinyasrGetTimelineEncoded` / `__tinyasrRecordingTimelineEncoded`；`__tinyasrGetPlainText` 与词级点击回放不变（详见 CHANGES.md）。v1.4.2 另在 `#player` 的 `timeupdate` 中把当前句自动滚入 `#out` 可见区；v1.5.0 在文件转写开始/完成/出错时维护 `window.__tinyasrLastTranscription` 并暴露 `__tinyasrGetLastTranscriptionEncoded()`；v1.5.1 注入 `__tinyasrGetContext()`/`__tinyasrSetContext()`，在 `start`/`replay`/`file` 的 Worker 消息中携带 `context`，Worker 在创建会话/文件后调用 `tinyasr_session_set_context`/`tinyasr_file_set_context` 并回传应用摘要（详见 CHANGES.md）。上游算法、WASM 二进制与模型未改动。
+由 `tools/prepare_web_assets.py` 生成：中文化（按钮/状态/无声音提示/模型中文名）、移动端样式与文本选择、强制浅色主题、隐藏网页重复标题；新增 CSP；隐藏不可用的“保存音频”；移除 Service Worker 分支；注入转写文本 helper、诊断转发（错误/状态/下载进度折叠）、`openMic/closeMic` 三级麦克风回退、`setRecordingActive`、`__tinyasrNativeStopRecording`。v1.4.0 另注入录音 WAV 导出 helper（`__tinyasrRecordingMeta` / `__tinyasrStartWavPrep` / `__tinyasrWavStatus` / `__tinyasrWavChunk` / `__tinyasrClearWav`）并在 `stopMic()` 通知原生 `onRecordingStopped`（详见 CHANGES.md）。v1.4.1 另以注入脚本覆盖 `renderFrozen()`/`show()` 实现时间轴渲染（句级时间标签、识别中行、播放高亮），并注入 `__tinyasrTimelineData` / `__tinyasrGetTimelineEncoded` / `__tinyasrRecordingTimelineEncoded`；`__tinyasrGetPlainText` 与词级点击回放不变（详见 CHANGES.md）。v1.4.2 另在 `#player` 的 `timeupdate` 中把当前句自动滚入 `#out` 可见区；v1.5.0 在文件转写开始/完成/出错时维护 `window.__tinyasrLastTranscription` 并暴露 `__tinyasrGetLastTranscriptionEncoded()`；v1.5.1 注入 `__tinyasrGetContext()`/`__tinyasrSetContext()`，在 `start`/`replay`/`file` 的 Worker 消息中携带 `context`，Worker 在创建会话/文件后调用 `tinyasr_session_set_context`/`tinyasr_file_set_context` 并回传应用摘要；v1.6.0 重写 `fetchModelFile` 的错误响应体读取并改进下载失败提示（详见 CHANGES.md）。上游算法、WASM 二进制与模型未改动。
 
 ## 已知限制
 
 - 尚未在实体鸿蒙/卓易通手机上直接验证；模拟器（Android 15 API 35、WebView 124、`-no-audio`）已复现 `NotReadableError: Could not start audio source`，并验证原生 `AudioRecord`（MIC, 16 kHz）回退、静音重开与切后台停止释放。若实体机原生录音仍失败，请导出诊断日志反馈（日志含每种音源/采样率初始化异常）。
-- **真机验证尚未执行**：当前开发环境没有实体设备，全部设备验证仍来自 Android 15 ATD 静音模拟器。必须真机确认的 39 项见 `DEVICE-VALIDATION.md`（真实麦克风中/英文、真实语音自动保存 `.json` 含 `segments`、MediaPlayer 实际出声与蓝牙/耳机路由、第三方分享接收、后台继续录音与通知、Android 8–9 导出回退、鸿蒙/卓易通原生回退等）。
+- **真机验证尚未执行**：当前开发环境没有实体设备，全部设备验证仍来自 Android 15 ATD 静音模拟器。必须真机确认的 47 项见 `DEVICE-VALIDATION.md`（真实麦克风中/英文、真实语音自动保存 `.json` 含 `segments`、MediaPlayer 实际出声与蓝牙/耳机路由、第三方分享接收、后台继续录音与通知、Android 8–9 导出回退、鸿蒙/卓易通原生回退等）。
+- **v1.6.0 下载/首启的边界**：下载通知动作针对**全部活动下载**聚合操作，不支持从通知单独操作某一个任务；暂停期间保持上游连接，若网络中断/超时，继续可能失败并需重新发起（`.part` 尽可能续传）。前台服务受 Android 后台启动限制，应用被强停/进程被杀会中断下载；Android 15 dataSync 前台服务有时长上限（6 小时）。通知权限被拒时下载仍可继续但不显示通知；通知权限请求与“设置中关闭通知”的行为在模拟器上仅验证了已授权路径，未验证全部拒绝/重试组合。剩余空间检查按检查时可用字节判断，模拟器未制造真实磁盘不足（仅通过代码路径与日志覆盖）。首启失败页“重试”会重新加载页面，未保存的页面转写结果会丢失（适用于准备阶段失败）。
 - **识别上下文的收益未量化**：v1.5.1 只自动验证“设置能保存/读取、三条路径都调用真实 WASM set_context、空上下文不启用、无崩溃”；热词/术语偏置对真实识别准确率（尤其专名、同音词）的增益需按 `DEVICE-VALIDATION.md` D-C3 用 5–10 个专名样本人工对比，模拟器与 E2E 不能替代。上下文修改只对下一次录音/重放/文件转写生效；会话进行中修改不会立即生效；中文/多语言文本输入只在 E2E 用中文标题通过页面 hook 验证，模拟器设置对话框用 ASCII 字段验证。
 - **可复现构建的边界**：目前只在同一台 Windows 机器、同一 JDK / Android SDK / Python 环境下验证两次构建字节一致；换机器、工具版本或改用 ECDSA/DSA 签名密钥（签名随机数）后可能不同，需重新验证并记录实际哈希。
 - 系统 WebView 过旧（< Chromium 91）不支持 WASM SIMD / `DecompressionStream`，页面会启动失败；请更新 Android System WebView（诊断与日志仍可用）。
@@ -279,8 +292,8 @@ powershell -ExecutionPolicy Bypass -File build-apk.ps1
 - **版权**：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[CHANGES.md](CHANGES.md)、[LICENSE](LICENSE)。本应用及新增代码为 GPL-3.0-or-later；上游 TinyASR 引擎/模型 GPL-3.0-or-later；Silero VAD / Whisper-tiny encoder 为 MIT；YODAS v3 为 CC BY 3.0（已保留署名）。若向他人分发 APK，请同时提供对应源码/源码获取方式与本许可/通知文档（本仓库即对应源码，发布时可附 `dist` 相邻的源码包）。
 - **非官方声明**：与 Telegram、dkaraush 及上游作者无隶属或背书关系；未使用 Telegram 名称/Logo。
 
-## 验证摘要（v1.5.1 最终 APK `c9a93c7c…`）
+## 验证摘要（v1.6.0 最终 APK `9644ca76…`）
 
-详见 [TEST-REPORT.md](TEST-REPORT.md)：`powershell -File tools\ci.ps1 -CheckRepro` 一条命令通过（`CI_OK`）——补丁契约 `PATCH_TEST_OK`（39 必需 + 9 禁止标记、6 脚本 `node --check`、页面 `4e23fe22…` / 92,748 字节）、JVM **110 项断言** + `MANIFEST_CHECK_OK`、Chrome E2E `E2E_OK`（文件转写 `kind=file`、Worker `start`/`replay` 的 `kind=session`、清空默认上下文，以及原有时间轴/结果状态断言）、APK `APK_CHECK_OK`（32 条目无模型、v2+v3 签名、证书指纹同 1.1.0、权限集合仍为 6 项、provider/资产/文档/dex 全部通过）；同一源码连续两次构建，`app-unsigned.apk`、`app-with-dex.apk`、`app-aligned.apk`、`classes.dex` 与最终签名 APK 全部哈希一致（最终 **866,734 字节** / `c9a93c7c…`）。设备侧（Android 15 ATD 静音模拟器）验证了上下文对话框、非法强度拒绝、保存与清空、重启/覆盖安装持久化，以及真实英文 TTS WAV 分享导入时日志 `[ctx] page read …` 与 `[context] engine applied; kind=file, … score=2`。**识别上下文对准确率的实际增益与真机 39 项仍待实体设备人工验证**（见 DEVICE-VALIDATION.md）。
+详见 [TEST-REPORT.md](TEST-REPORT.md)：`powershell -File tools\ci.ps1 -CheckRepro` 一条命令通过（`CI_OK`）——补丁契约 `PATCH_TEST_OK`（40 必需 + 9 禁止标记、页面 `7186829c…` / 93,148 字节）、JVM **110 项断言** + `MANIFEST_CHECK_OK`、Chrome E2E `E2E_OK`、APK `APK_CHECK_OK`（32 条目无模型、v2+v3 签名、证书指纹同 1.1.0、**7 项权限**含 `FOREGROUND_SERVICE_DATA_SYNC`、provider/资产/文档/dex 全部通过）；同一源码连续两次构建 5 阶段全部哈希一致（最终 **874,926 字节** / `9644ca76…`）。设备侧（Android 15 ATD 静音模拟器）验证了下载通知进度/暂停/继续/取消动作与自动移除、应用内暂停/继续、断网清数据后的“首次准备未完成”失败页（含改进后的无网络错误详情）、离线说明、三步引导、恢复网络后“重试”成功下载基础组件到“准备就绪”。**真机 47 项（新增下载通知、拒绝通知权限、后台下载、真实磁盘不足、实体机首启失败/引导等 8 项）仍待实体设备验证**（见 DEVICE-VALIDATION.md）。
 
 实施状态与后续路线见 [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md)（含 52 条审计项状态、分批实施建议、验收指标与代码位置索引）与 [CHANGELOG.md](CHANGELOG.md)。

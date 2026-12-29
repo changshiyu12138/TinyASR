@@ -1,6 +1,77 @@
-# TinyASR Android 构建与验证记录（当前 v1.5.1）
+# TinyASR Android 构建与验证记录（当前 v1.6.0）
 
-## v1.5.1 验证摘要（2026-12-29｜热词 / 上下文偏置）
+## v1.6.0 验证摘要（2026-12-29｜下载通知、暂停/继续、空间检查、首启失败页与三步引导）
+
+最终 APK：`874,926` 字节，SHA-256 `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`（versionCode 13，versionName 1.6.0，证书指纹同 1.1.x，可覆盖升级）。权限由 6 项变为 **7 项**：新增 `android.permission.FOREGROUND_SERVICE_DATA_SYNC`（仅下载通知前台服务）；Manifest 新增 `.DownloadService`（`foregroundServiceType="dataSync"`）。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出：
+
+```
+PATCH_TEST_OK page_sha256=7186829cdc721cc9175259997a75a9c8e75a7222e278c27a8872bf67416607fe bytes=93148
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+SHA-256: 9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480   (第 1 次构建)
+SHA-256: 9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480   (第 2 次构建)
+build\app-unsigned.apk: identical
+build\app-with-dex.apk: identical
+build\app-aligned.apk: identical
+build\dex\classes.dex: identical
+dist\TinyASR-Android-1.6.0.apk: identical
+REPRODUCIBLE_OK
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.0.apk size=874926 sha256=9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480 entries=32
+CI_OK version=1.6.0 (13) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.0.apk size=874926 sha256=9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480 e2e=ok repro=identical
+```
+
+- **JVM：110 项断言**（重采样 9 / 续传决策 23 / 缓存淘汰 8 / 录音命名 30 / 字幕格式化 40）+ `MANIFEST_CHECK_OK`；本轮无新增纯 JVM 类（暂停/空间检查在 Android WebAssetServer 与 DownloadService 内）。
+- **Web 补丁契约**：40 个必需标记（新增 `await plain.text()`）+ 9 个禁止的上游英文残留；6 个脚本块 `node --check`；生成确定性（两次一致、与仓库页面一致）。页面 93,148 字节，SHA-256 `7186829cdc721cc9175259997a75a9c8e75a7222e278c27a8872bf67416607fe`。
+- **Chrome E2E**：`E2E_OK`——原有时间轴/点击回放/自动滚动/实时“识别中”行/录音时间轴 helper/`last-transcription`/`error` 状态/识别上下文 file+start+replay+清空断言全部通过（v1.6.0 只改了 `fetchModelFile` 的错误分支，成功路径与旧断言不受影响）。
+- **APK 静态校验**：`APK_CHECK_OK` —— 版本 1.6.0 (13)、精确 **7 权限**（新增 `FOREGROUND_SERVICE_DATA_SYNC`）、`DownloadService` 已编译进 dex/清单 service 块、`RecordingProvider` 属性不变、v2+v3 签名与证书 `b2f72800…65c7`、zipalign、无模型、32 条目、包内页面/模型清单/5 份文档与仓库一致、包内 CHANGELOG 当前版本行匹配 1.6.0/13。
+- **可复现构建**：两次构建 5 阶段全部 identical（`REPRODUCIBLE_OK`）；最终 874,926 字节 / `9644ca76…`。
+
+### B. 实现要点
+
+- **DownloadService.java（268 行，新增）**：`dataSync` 类型前台服务，通知渠道 `tinyasr_downloads`（IMPORTANCE_LOW、静音、无角标）、通知 ID 43；轮询 `WebAssetServer.downloadStates()`/`isDownloading()`/`isPaused()`（500 ms），显示单文件名与 `MiB / MiB (%)` 或聚合数量，进度条；动作“暂停 / 继续 / 取消下载”分别发送 `DOWNLOAD_PAUSE_ALL` / `DOWNLOAD_RESUME_ALL` / `DOWNLOAD_CANCEL_ALL` 到同一 Service，调用 WebAssetServer 的 pause/resume/cancel；下载全部结束后 `stopForeground` + `stopSelf`；`startForeground` 使用 `ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC`（API 29+）。
+- **WebAssetServer（1066 行）**：`DlState` 新增 `PAUSED`（“已暂停”）；`DownloadHandle` 新增 `paused` + `pauseLock`，流式读取循环在暂停时等待、继续后沿同一连接恢复；`pauseDownload()/resumeDownload()/isPaused()/hasActiveDownloads()`；`getCurrent()` 供前台服务读取当前实例；`serveModel()` 在通过网络/仅 Wi‑Fi/空间检查后调用 `DownloadService.ensureRunning()`。下载前用 `StatFs` 检查 `文件大小 + 16 MiB` 余量，不足时返回 HTTP 507 中文消息并写日志。服务端对外可读错误（无网络、仅 Wi‑Fi、缓存清理中、取消、一般失败、无法创建缓存目录）改为中文。
+- **MainActivity（3602 行）**：下载管理器每项新增“暂停/继续”按钮（与取消并列）；下载或重转写期间切后台不暂停 WebView（`handleLeavingForeground` / `pauseWebView` 检查 `assetServer.hasActiveDownloads()`）；首次 `page-download/page-status` 出现“正在下载”时请求 `POST_NOTIFICATIONS`（Android 13+，每进程一次）；NativeBridge 检测 `启动失败` 与 `模型下载失败` → 原生失败对话框（去重）；三步引导（`showOnboardingStep`）与失败页/重试/网络设置/离线说明方法。
+- **页面（prepare_web_assets.py）**：`fetchModelFile` 先读取 `.gz` 错误体；`.gz` 非 404 时直接抛出可读错误（不再回退请求未打包的明文 `.onnx/.tzf`），仅 404 时才回退 plain 并同样读取错误体；`getModel` 下载失败提示对存储/Wi‑Fi/无网络/取消类错误不再追加“请检查网络后重试”。
+- **Manifest / check_apk / 文档**：新增 `FOREGROUND_SERVICE_DATA_SYNC` 权限与 `.DownloadService`（exported=false，类型 dataSync）；`check_apk.py` 权限集由 6→7、必需类新增 `DownloadService`；PRIVACY/CHANGELOG/CHANGES 同步。
+
+### C. 模拟器实测（Android 15 API 35、WebView 124、`-no-audio`、ATD）
+
+**网络准备**：模拟器冷启动后 Wi‑Fi 未自动连接；用 `adb root` + `cmd wifi connect-network AndroidWifi open` 连接后 `ping 8.8.8.8` 通过。以下下载测试使用真实网络（模型源 `hf-mirror.com`）。
+
+1. **通知栏进度与暂停/继续/取消动作**（中间构建；通知服务与下载状态机代码与最终构建相同）：
+   - 删除缓存的 `en-ru-uk.tzf.gz`，用 `ACTION_SEND` 分享 `tl_en.wav` 触发真实 33,400,935 字节下载；日志 `[dl] download foreground service started; active=1`、`[model] downloading en-ru-uk.tzf.gz from hf-mirror.com (33400935 bytes, sha256 5215d4e6c90b…)`。
+   - `dumpsys notification --noredact`：`pkg=com.tinyasr.mobile id=43`，`channel=tinyasr_downloads`，`flags=ONGOING_EVENT|ONLY_ALERT_ONCE|NO_CLEAR|FOREGROUND_SERVICE`，`actions=2`：`[0] "暂停"`、`[1] "取消下载"`，`android.text=String (en-ru-uk.tzf.gz  2.3 / 31.9 MiB (7%))`、`progress=7`、`progressMax=100`。`dumpsys activity services`：`DownloadService`，`isForeground=true foregroundId=43 types=0x00000001`（dataSync）。
+   - 用 `adb shell am startservice -n com.tinyasr.mobile/.DownloadService -a com.tinyasr.mobile.action.DOWNLOAD_PAUSE_ALL` 触发与通知按钮相同的 service action（未实际用手点通知栏按钮）：日志 `[model] download paused by user: en-ru-uk.tzf.gz`、`[dl] download notification action=com.tinyasr.mobile.action.DOWNLOAD_PAUSE_ALL; active=1, running=0, paused=1`；通知文本停在 `30.0 / 31.9 MiB (94%)`，动作变为 `[0] "继续"`、`[1] "取消下载"`。
+   - 同样方式触发 `DOWNLOAD_RESUME_ALL`：日志 `[model] download resumed by user`、`[dl] ... RESUME_ALL; active=1, running=1, paused=0`；随后 `100% (33400935/33400935)`、`model cached and verified: en-ru-uk.tzf.gz (33400935 bytes, sha256 5215d4e6c90b…)`；`dumpsys activity services` 无 `DownloadService`，`dumpsys notification` 中 id=43 计数为 **0**。
+   - **未测试**：实际点击通知栏按钮、通知栏“取消下载”动作、实际 `POST_NOTIFICATIONS` 拒绝/重新授权、按 Home/锁屏后的后台下载。
+2. **应用内下载管理器暂停/继续**（较早中间构建；暂停/继续代码与最终构建相同）：删除 `en-ru-uk.tzf.gz` 后触发下载，下载管理器显示活动项；点“暂停”后日志 `download paused by user`，UI 为 `已暂停 1.8/31.9 MiB · cas-bridge.xethub.hf.co`，3 秒后仍为 1.8 MiB；点“继续”后日志 `download resumed by user`，随后日志 25% → 50% → 75% → 100%，最终 `model cached and verified`（33,400,935 字节），缓存目录存在 `.gz` 与 `.verified`。
+3. **断网首启失败页 / 离线说明 / 三步引导**：
+   - `pm clear com.tinyasr.mobile`（清空模型、设置与首启标记）并关闭 Wi‑Fi/移动数据后启动：日志 `[ui] showing first-run onboarding (step 1/3)` 与 `启动失败：…`；界面出现原生“首次准备未完成”对话框（含错误摘要与“重试 / 网络设置 / 离线说明”）。
+   - 点“离线说明”：显示“离线使用与网络说明”（首次准备、下载与存储、离线使用、隐私，含“关闭 / 重试”）；关闭后回到三步引导：`欢迎使用 TinyASR 语音转写（1/3）` → `麦克风与权限（2/3）` → `开始使用与隐私（3/3）`，有“下一步 / 跳过 / 完成”，第 3 步有“查看功能清单”；点“完成”后日志 `onboarding finished`。
+   - 改进错误文案后重新构建并安装（保留 `onboardingDone=true`、模型目录为空），仍断网启动：失败页详情显示 `启动失败：当前无网络连接，无法下载模型（silero_vad.onnx.gz）；请联网后重试。请检查网络连接后重新打开应用。`（`.gz` 错误体不再被 404“unknown model file”覆盖）。
+   - 重新连接 AndroidWifi，点失败页“重试”：日志 `[page] retrying page load after preparation failure`、`[dl] download foreground service started`、`[model] downloading silero_vad.onnx.gz …`、`model cached and verified: silero_vad.onnx.gz (1936861 bytes)`、`准备就绪`、`model cached and verified: tinylid.bin.gz (3877996 bytes)`、`[dl] download foreground service destroyed`；缓存目录有 `silero_vad.onnx.gz`、`silero_vad.onnx.gz.verified`、`tinylid.bin.gz`、`tinylid.bin.gz.verified`；通知与服务计数均为 0。
+   - **未测试**：失败页“网络设置”按钮（应打开系统无线设置）、三步引导“跳过”和“查看功能清单”分支、拒绝通知权限后下载、真实磁盘不足（`StatFs` 507 分支仅通过代码路径/日志验证，未在设备上制造不足）、后台/锁屏下载。
+4. **最终 APK 复验**（2026-12-29，最终 APK 874,926 字节 / `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480`）：`adb install -r` 成功覆盖安装；启动后日志 `[app] TinyASR Android version=1.6.0 (13), package=com.tinyasr.mobile`、`[page-status] 准备就绪…`；菜单按钮在 (982,117) 打开菜单，点“功能与更新”后对话框标题为 `功能与更新 · 1.6.0 (13)`；点“版本更新信息（CHANGELOG…）”后日志 `[ui] changelog dialog opened`，标题为 `版本更新信息 · 当前 1.6.0 (13)`（正文为可滚动 TextView，未逐屏抓取；包内 CHANGELOG/PRIVACY/CHANGES 与仓库逐字节一致已由 `APK_CHECK_OK` 校验）。最终 APK 上未重复执行下载/失败页流程（相关代码与已测中间构建相同，最终新增为页面错误体读取与失败页/引导代码及文档同步）。
+
+### D. 已知限制与待验证
+
+- **真机验证未执行**：本环境无实体设备；以下新增项仅模拟器验证，均列入 `DEVICE-VALIDATION.md`（D-D1～D-D8，共 **47 项**）：真实通知栏点按、允许/拒绝通知权限、真实后台/锁屏下载、暂停期间网络中断、真实存储不足、失败页“网络设置”按钮、三步引导的跳过/功能清单分支等。
+- 下载暂停保持上游连接；若网络在暂停期间中断/超时，继续可能失败，需要重新发起（保留 `.part` 续传）。通知动作为**聚合操作**（暂停/继续/取消全部活动下载），不支持单任务通知操作。
+- 前台服务受 Android 后台启动限制；应用被强停/进程被杀后下载中断；Android 15 `dataSync` 前台服务有累计 6 小时/24 小时限制（普通模型下载远低于此）。拒绝通知权限时下载仍继续但不显示通知。
+- 失败页“重试”重新加载页面，会丢失当前页面未保存的转写结果；适用于准备阶段/模型下载失败场景。错误详情以页面/网络层文本为准，可能含英文技术信息。
+- 其余限制同 v1.5.1（识别上下文准确率未量化、重新转写替换页面结果、版本/字符上限、多片段合并固定 500 ms、字幕文件分享依赖接收应用、离线内置更新日志、单线程 WASM、可复现仅同机同工具链）。
+
+## v1.5.1 验证摘要（历史｜2026-12-29｜热词 / 上下文偏置）
 
 最终 APK：`866,734` 字节，SHA-256 `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`（versionCode 12，versionName 1.5.1，证书指纹同 1.1.x，可覆盖升级；权限仍为原来的 6 项，未新增权限）。
 
@@ -747,28 +818,29 @@ E2E_OK
 
 ## 6. 尚未覆盖 / 已知限制
 
-- 实体真机未执行：真实麦克风采集与重新转写、MediaPlayer 实际出声与音频路由、第三方应用接收字幕文件分享、后台继续/通知、Android 8–9 回退、鸿蒙/卓易通原生回退、识别上下文的真实麦克风/重放与准确率增益等共 **39 项**见 `DEVICE-VALIDATION.md`（状态均为待验证）。
-- 模拟器（ATD、`-no-audio`）无 DocumentsUI、无声音输出、无第三方文本/字幕接收应用：文件选择器交互、实际听感、第三方分享接收未在模拟器验证；文件转写由主机 Chrome 使用最终 APK 内同一页面做中英文 E2E。识别上下文的设备端验证使用 ASCII 字段 + 真实 TTS 文件转写，中文标题仅在 Chrome E2E 通过页面 hook 验证。
+- 实体真机未执行：真实麦克风采集与重新转写、MediaPlayer 实际出声与音频路由、第三方应用接收字幕文件分享、后台继续/通知、Android 8–9 回退、鸿蒙/卓易通原生回退、识别上下文准确率，以及 v1.6.0 的实际通知栏点按、通知权限允许/拒绝、后台/锁屏下载、暂停期间断网、真实存储不足、失败页“网络设置”按钮与引导跳过/功能清单分支等共 **47 项**见 `DEVICE-VALIDATION.md`（状态均为待验证）。
+- 模拟器（ATD、`-no-audio`）无 DocumentsUI、无声音输出、无第三方文本/字幕接收应用：文件选择器交互、实际听感、第三方分享接收未在模拟器验证；文件转写由主机 Chrome 使用最终 APK 内同一页面做中英文 E2E。识别上下文的设备端验证使用 ASCII 字段 + 真实 TTS 文件转写，中文标题仅在 Chrome E2E 通过页面 hook 验证。v1.6.0 通知动作通过 `am startservice` 发送与通知 PendingIntent 相同的 service action 验证，未实际点按通知栏 UI；存储不足未制造真实磁盘满；后台/锁屏下载未验证。
 - 多片段合并 SRT 的片段间偏移（固定 500 ms、按片段顺序累加、不做静音对齐）由 JVM 单测覆盖，未在设备上做多片段播放对齐；ZIP 在设备上仅验证单片段（`part-01`）。
-- 重新转写使用当前页面语言/模型设置并替换页面结果；上限 10 个版本/200,000 字符/4,000 条时间轴/180 秒超时；静音录音不生成版本。
-- 识别上下文仅验证传参与 WASM 调用成功，实际准确率增益未量化；上下文不写入录音文件/导出；只能影响本机识别，空内容不启用。
+- 重新转写使用当前页面语言/模型设置并替换页面结果；上限 10 个版本/200,000 字符/4,000 条时间轴/180 秒超时；静音录音不生成版本。识别上下文仅验证传参与 WASM 调用成功，实际准确率增益未量化；上下文不写入录音文件/导出；只能影响本机识别，空内容不启用。
+- v1.6.0 下载暂停保持上游连接（暂停期间网络中断/超时后继续可能失败）；通知动作为全部活动任务聚合；前台服务受后台启动限制与 Android 15 dataSync 6 小时限制；拒绝通知权限不显示通知但下载继续；失败页“重试”重载页面会丢弃当前页面未保存结果；剩余空间预检仅按检查时可用字节判断。
 - 版本更新信息为离线内置 `CHANGELOG.md`，未接入在线检查更新；仍为单线程 WASM；可复现构建仅在当前机器/工具链/签名密钥下验证。
 
-## 7. 最终校验和（当前 v1.5.1 交付）
+## 7. 最终校验和（当前 v1.6.0 交付）
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `dist/TinyASR-Android-1.5.1.apk` | 866,734 字节 | `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f` |
-| `assets/licenses/CHANGELOG.md`（包内） | 含 1.5.1 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：1.5.1（versionCode 12）”） |
+| `dist/TinyASR-Android-1.6.0.apk` | 874,926 字节 | `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480` |
+| `assets/licenses/CHANGELOG.md`（包内） | 含 1.6.0 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：1.6.0（versionCode 13）”） |
 | `assets/licenses/PRIVACY.md`、`CHANGES.md`、`THIRD_PARTY_NOTICES.md`、`tinyasr-LICENSE.txt` | — | 与仓库对应文件同步（`APK_CHECK_OK` 校验） |
 | `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056` |
-| `app/src/main/assets/web/index.html` | 92,748 字节 | 与包内一致；SHA-256 `4e23fe22bc261c8c9c0072f0b244dff9e51c76a240710efeda1df6c68fb3b682` |
-| 测试 | 110 项断言 + E2E | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 + `MANIFEST_CHECK_OK` + `E2E_OK`（含上下文 file/session 与清空断言） |
-| 发布门禁 | `tools/ci.ps1 -CheckRepro` | `CI_OK`：`PATCH_TEST_OK`（39 必需 + 9 禁止标记）+ `APK_CHECK_OK` + 两次构建 5 阶段全部 identical（`REPRODUCIBLE_OK`） |
+| `app/src/main/assets/web/index.html` | 93,148 字节 | 与包内一致；SHA-256 `7186829cdc721cc9175259997a75a9c8e75a7222e278c27a8872bf67416607fe` |
+| 测试 | 110 项断言 + E2E | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 + `MANIFEST_CHECK_OK` + `E2E_OK` |
+| 发布门禁 | `tools/ci.ps1 -CheckRepro` | `CI_OK`：`PATCH_TEST_OK`（40 必需 + 9 禁止标记）+ `APK_CHECK_OK`（7 权限、DownloadService）+ 两次构建 5 阶段全部 identical（`REPRODUCIBLE_OK`） |
 | 签名证书（SHA-256） | — | `b2f7280033e7a71af466f9129d1d3188e5d1d2434ffaf0508fcaec12994f65c7`（同 1.1.x 起） |
-| 归档：`dist/old/TinyASR-Android-1.5.0.apk` | 858,542 字节 | `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd`（v1.5.0 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.5.1.apk` | 866,734 字节 | `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f`（v1.5.1 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.5.0.apk` | 858,542 字节 | `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd` |
 | 归档：`dist/old/TinyASR-Android-1.4.3.apk` | 846,254 字节 | `014cbe66be17bf1410cc21f9eb879f71ec58dbc7cf9cde17cb21e3b26e646a47` |
 | 归档：`dist/old/TinyASR-Android-1.4.2.apk` | 846,254 字节 | `a33a99b6390b829f2b059af62df1478e9b589b53fbfd44b9efe2805b5f2459ec`（同源 1.4.2 可复现重建；原始 `108ed6b4…` 见 §v1.4.3） |
 | 归档：`dist/old/TinyASR-Android-1.4.1.apk` | 838,062 字节 | `345ff09b71c5620cefe2b21af80f663fd6b7a94b737bc8d3fd5a0d5a5efccd98` |
 
-历史版本校验和与验证记录见上文 §v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.5.0）归档在 `dist/old/`。
+历史版本校验和与验证记录见上文 §v1.5.1、§v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.5.1）归档在 `dist/old/`。

@@ -110,6 +110,11 @@ public class MainActivity extends Activity {
     private ProgressBar loadingBar;
     private TextView subtitle;
     private WebAssetServer assetServer;
+    private boolean downloadNotifPrompted = false;
+    // v1.6.0: first-run / preparation failure dialog state (dedupe repeated page status messages).
+    private AlertDialog prepFailureDialog;
+    private String lastPrepFailureKey = "";
+    private long lastPrepFailureAt = 0L;
     private NativeMic nativeMic;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
@@ -1171,6 +1176,20 @@ public class MainActivity extends Activity {
                 tv.setTextColor(getColor(R.color.text));
                 item.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 if (assetServer.isDownloading(st.name)) {
+                    LinearLayout actions = new LinearLayout(this);
+                    actions.setOrientation(LinearLayout.VERTICAL);
+                    Button pause = dialogButton(assetServer.isPaused(st.name) ? "继续" : "暂停");
+                    pause.setTextSize(12f);
+                    pause.setOnClickListener(v -> {
+                        if (assetServer.isPaused(st.name)) {
+                            if (assetServer.resumeDownload(st.name)) toast("已继续下载：" + st.name);
+                            else toast("下载状态已变化，请重试");
+                        } else {
+                            if (assetServer.pauseDownload(st.name)) toast("已暂停下载：" + st.name);
+                            else toast("下载状态已变化，请重试");
+                        }
+                        refresh[0].run();
+                    });
                     Button cancel = dialogButton("取消");
                     cancel.setTextSize(12f);
                     cancel.setOnClickListener(v -> {
@@ -1178,7 +1197,9 @@ public class MainActivity extends Activity {
                         toast("已取消下载：" + st.name);
                         refresh[0].run();
                     });
-                    item.addView(cancel);
+                    actions.addView(pause);
+                    actions.addView(cancel);
+                    item.addView(actions);
                 }
                 list.addView(item);
             }
@@ -1254,25 +1275,143 @@ public class MainActivity extends Activity {
 
     private void maybeShowOnboarding() {
         if (AppSettings.onboardingDone(this)) return;
-        DiagLog.i("ui", "showing first-run onboarding");
+        DiagLog.i("ui", "showing first-run onboarding (step 1/3)");
+        showOnboardingStep(0);
+    }
+
+    /** v1.6.0: three-step first-run guide (network/models, microphone, usage/privacy). */
+    private void showOnboardingStep(final int step) {
+        final String[] titles = {
+                "欢迎使用 TinyASR 语音转写（1/3）",
+                "麦克风与权限（2/3）",
+                "开始使用与隐私（3/3）"
+        };
+        final String[] messages = {
+                "① 准备模型：首次使用需要联网下载基础组件（约 6.2 MiB），首次录音/选择语言时按需下载语言包（30–38 MiB）。\n"
+                        + "• 确保网络可用，可用存储空间建议至少预留 100 MiB。\n"
+                        + "• “菜单 → 下载与缓存”可查看进度/暂停/继续/取消、设置仅 Wi‑Fi 下载与缓存限额。\n"
+                        + "• 已下载的模型之后可离线使用。",
+                "② 允许麦克风：点击“开始录音”时按系统提示允许麦克风权限；拒绝后可从“菜单 → 录制与后台设置”重新授权。\n"
+                        + "• 普通设备走系统 WebView 采集；若 WebView 无法启动音频（如部分鸿蒙 / 卓易通设备），会自动回退到原生 AudioRecord 采集。\n"
+                        + "• 首次使用前建议关闭占用麦克风的其他应用。",
+                "③ 开始使用：默认“自动检测语言（推荐）”，也可手动选择语言；说话后点“停止”，可复制转写或编辑 / 粘贴。\n"
+                        + "• 其他应用的音频/视频可“分享”到本应用自动转写；底部“时间轴”可导出字幕。\n"
+                        + "• 语音识别与转写全部在本机完成，音频与文字不上传；切到后台默认停止录音，可在“录制与后台设置”改为继续录音（通知栏可停止）。\n"
+                        + "• 版本更新、功能清单与隐私政策见“菜单 → 功能与更新 / 隐私政策”。"
+        };
+        final boolean last = step >= 2;
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(titles[Math.max(0, Math.min(2, step))])
+                .setMessage(messages[Math.max(0, Math.min(2, step))])
+                .setPositiveButton(last ? "完成" : "下一步", (d, w) -> {
+                    if (last) {
+                        AppSettings.setOnboardingDone(this);
+                        DiagLog.i("ui", "onboarding finished");
+                    } else {
+                        DiagLog.i("ui", "onboarding next step=" + (step + 2) + "/3");
+                        showOnboardingStep(step + 1);
+                    }
+                })
+                .setNegativeButton("跳过", (d, w) -> {
+                    AppSettings.setOnboardingDone(this);
+                    DiagLog.i("ui", "onboarding skipped at step=" + (step + 1) + "/3");
+                })
+                .setCancelable(false);
+        if (last) {
+            b.setNeutralButton("查看功能清单", (d, w) -> {
+                AppSettings.setOnboardingDone(this);
+                DiagLog.i("ui", "onboarding finished -> feature list");
+                showFeatureListDialog();
+            });
+        }
+        b.show();
+    }
+
+    /**
+     * v1.6.0: actionable native failure dialog when page boot or a model download fails. The page only
+     * shows a raw error line; this dialog offers retry (reload the page), network settings and guidance.
+     */
+    private void maybeShowPreparationFailure(final String detail) {
+        if (detail == null || detail.trim().isEmpty()) return;
+        if (isFinishing() || isDestroyed()) return;
+        if (prepFailureDialog != null && prepFailureDialog.isShowing()) return;
+        String trimmed = detail.trim();
+        String key = trimmed.length() > 100 ? trimmed.substring(0, 100) : trimmed;
+        long now = System.currentTimeMillis();
+        if (key.equals(lastPrepFailureKey) && now - lastPrepFailureAt < 15000L) return;
+        lastPrepFailureKey = key;
+        lastPrepFailureAt = now;
+        DiagLog.w("ui", "preparation failure dialog: " + key);
+        final boolean first = !AppSettings.onboardingDone(this);
+        String shownDetail = trimmed.length() > 260 ? trimmed.substring(0, 260) + "…" : trimmed;
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(first ? "首次准备未完成" : "模型/组件准备失败")
+                .setMessage("应用需要联网下载基础组件（约 6.2 MiB）和语言包（30–38 MiB）后才能离线使用。\n\n"
+                        + "错误信息：" + shownDetail + "\n\n"
+                        + "可以尝试：\n"
+                        + "• 确认 Wi‑Fi 或移动网络可用，然后点“重试”重新加载页面\n"
+                        + "• 若开启了“仅 Wi‑Fi 下载”，请连接 Wi‑Fi，或到“菜单 → 下载与缓存”关闭该限制\n"
+                        + "• 清理存储空间（建议预留 100 MiB 以上）\n"
+                        + "• 已下载的模型可离线使用；无网络时仍可查看诊断日志并反馈\n\n"
+                        + "“网络设置”打开系统网络/Wi‑Fi 设置；“离线说明”查看更多。")
+                .setPositiveButton("重试", (d, w) -> {
+                    lastPrepFailureKey = "";
+                    retryPageLoad();
+                })
+                .setNeutralButton("网络设置", (d, w) -> openNetworkSettings())
+                .setNegativeButton("离线说明", (d, w) -> showOfflineGuideDialog());
+        prepFailureDialog = b.create();
+        prepFailureDialog.setOnDismissListener(d -> {
+            if (prepFailureDialog != null && prepFailureDialog == d) prepFailureDialog = null;
+        });
+        prepFailureDialog.show();
+    }
+
+    private void retryPageLoad() {
+        if (webView == null || isFinishing() || isDestroyed()) return;
+        DiagLog.i("page", "retrying page load after preparation failure");
+        toast("正在重试加载…");
+        pageFinished = false;
+        try {
+            webView.loadUrl(WebAssetServer.START_URL);
+        } catch (Throwable t) {
+            DiagLog.w("page", "retry load failed: " + t);
+            toast("重试失败，请稍后再试");
+        }
+    }
+
+    private void openNetworkSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
+        } catch (Throwable first) {
+            try {
+                startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+            } catch (Throwable second) {
+                DiagLog.w("ui", "cannot open network settings: " + second);
+                toast("无法打开系统网络设置，请手动到系统设置中检查网络");
+            }
+        }
+    }
+
+    private void showOfflineGuideDialog() {
         new AlertDialog.Builder(this)
-                .setTitle("欢迎使用 TinyASR 语音转写")
-                .setMessage("三步即可开始（全部在本机完成，音频与文字不上传）：\n\n"
-                        + "① 准备模型：首次使用会自动下载基础组件（约 6.2 MiB），并在首次录音时按语言下载语言包（30–38 MiB）。\n"
-                        + "② 允许麦克风：点击“开始录音”时按提示允许；拒绝后可从“菜单 → 录音设置”旁的权限引导重新授权。\n"
-                        + "③ 开始使用：默认识别语言为“自动检测（推荐）”；停止后可“复制转写”或“编辑 / 粘贴”。\n\n"
-                        + "小贴士：切到后台默认停止录音（可在“菜单 → 录音设置”改为继续录音）；\n"
-                        + "其他应用的音频/视频可直接“分享”到本应用转写；\n"
-                        + "版本更新与功能清单见“菜单 → 功能与更新”。")
-                .setPositiveButton("知道了", (d, w) -> {
-                    AppSettings.setOnboardingDone(this);
-                    DiagLog.i("ui", "onboarding dismissed");
+                .setTitle("离线使用与网络说明")
+                .setMessage("【首次准备】\n"
+                        + "• 首次使用需要联网下载基础组件（约 6.2 MiB）和所选语言包（30–38 MiB）。\n"
+                        + "• 语言包只在需要时下载：自动检测到语种或手动选择语言后才会下载对应包。\n\n"
+                        + "【下载与存储】\n"
+                        + "• 下载前会检查可用空间：至少需要“模型大小 + 16 MiB”的安全余量，建议预留 100 MiB 以上。\n"
+                        + "• “菜单 → 下载与缓存”可查看进度、暂停/继续/取消，并设置仅 Wi‑Fi 下载与缓存上限。\n"
+                        + "• 若开启了“仅 Wi‑Fi 下载”，移动网络下不会下载模型。\n\n"
+                        + "【离线使用】\n"
+                        + "• 已下载的模型/组件可离线使用，重启应用后仍保留；无网络时无法下载新语言包或首次准备组件。\n"
+                        + "• 准备失败时，请切换网络后点“重试”；如仍失败，可在“菜单 → 诊断日志 → 保存”导出日志反馈。\n"
+                        + "• 隐私：语音识别与转写全部在本机完成，音频与转写文字不上传。")
+                .setPositiveButton("重试", (d, w) -> {
+                    lastPrepFailureKey = "";
+                    retryPageLoad();
                 })
-                .setNeutralButton("查看功能清单", (d, w) -> {
-                    AppSettings.setOnboardingDone(this);
-                    showFeatureListDialog();
-                })
-                .setCancelable(false)
+                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -2844,6 +2983,7 @@ public class MainActivity extends Activity {
                 + "• 语音识别与转写全部在本机完成，音频与文字不上传\n\n"
                 + "【模型与诊断】\n"
                 + "• APK 不内置模型：按需下载 + 固定版本 + SHA-256 校验 + 缓存复用\n"
+                + "• 下载管理：进度/取消/暂停/继续/断点续传、下载前剩余空间检查、仅 Wi‑Fi、缓存配额（v1.6.0）\n"
                 + "• 模型缓存查看/清除、诊断日志查看/复制/保存/清空\n"
                 + "• 开源许可、第三方组件通知、隐私政策、版本更新信息应用内可查";
         new AlertDialog.Builder(this)
@@ -3254,6 +3394,19 @@ public class MainActivity extends Activity {
         public void log(String level, String tag, String message) {
             if (!trusted("log")) return;
             DiagLog.fromJs(level, tag, message);
+            // v1.6.0: the first model download is a good moment to ask for notification permission so the
+            // foreground-service progress notification can be shown on Android 13+.
+            if (!downloadNotifPrompted && message != null && message.startsWith("正在下载")
+                    && ("page-download".equals(tag) || "page-status".equals(tag))) {
+                downloadNotifPrompted = true;
+                runOnUiThread(() -> ensureNotificationPermission());
+            }
+            // v1.6.0: actionable failure UI for boot failures and model download failures.
+            if (message != null && (("page-status".equals(tag) && message.startsWith("启动失败"))
+                    || (("page-download".equals(tag) || "page-status".equals(tag)) && message.startsWith("模型下载失败")))) {
+                final String detail = message;
+                runOnUiThread(() -> maybeShowPreparationFailure(detail));
+            }
         }
 
         @JavascriptInterface
@@ -3355,7 +3508,12 @@ public class MainActivity extends Activity {
             if (AppSettings.BG_CONTINUE.equals(bgPolicy)) BackgroundRecordingService.stop(this);
             // v1.5.0: a running re-transcription needs the page's JS/worker to keep going when the app
             // goes to the background (the modal progress dialog stays and polling continues on return).
-            if (webView != null && !retranscribing) webView.onPause();
+            // v1.6.0: likewise, an active model download needs the page fetch to keep reading its response;
+            // the download foreground service keeps the process alive.
+            if (webView != null && !retranscribing
+                    && (assetServer == null || !assetServer.hasActiveDownloads())) {
+                webView.onPause();
+            }
             return;
         }
         if (AppSettings.BG_CONTINUE.equals(bgPolicy)) {
@@ -3376,6 +3534,7 @@ public class MainActivity extends Activity {
 
     private void pauseWebView(boolean pause) {
         if (webView == null) return;
+        if (pause && (retranscribing || (assetServer != null && assetServer.hasActiveDownloads()))) return;
         if (pause) webView.onPause();
         else webView.onResume();
     }

@@ -28,7 +28,8 @@
 11. **播放时结果区自动滚动（v1.4.2）**：在 `#player` 的 `timeupdate` 处理中，若当前句（`.tl-seg.active`）不在 `#out` 的可视范围内（`getBoundingClientRect` 判断），则调整 `#out.scrollTop` 使当前句进入可见区（顶部留约 10 px）；视口尺寸变化或用户手动滚动后仍会跟随当前句。其余页面逻辑与 v1.4.1 相同（内置播放器、底部“时间轴”按钮与字幕文本分享均为原生代码，未再修改页面）。
 12. **文件转写结果状态钩子（v1.5.0）**：在 `transcribeFile` 开始时把 `window.__tinyasrLastTranscription` 设为 `{state:"busy"}`，在 `onWorker` 的 `filedone` 分支写入 `{state:"done", lang, text, timeline}`（复用 `__tinyasrGetPlainText()` 与时间轴 helper），在 `m.type === "error"` 分支与 `transcribeFile` 的 `catch` 中写入 `{state:"error", error}`；helper 新增 `window.__tinyasrGetLastTranscriptionEncoded()` 返回 `encodeURIComponent(JSON.stringify(...))`，并在 `__tinyasrImportSharedFile` 的失败回调中把状态置为 `error`。其余页面逻辑与 v1.4.2 相同。
 13. **识别上下文（热词/术语）偏置（v1.5.1）**：注入 `window.__tinyasrGetContext()`（优先返回 `window.__tinyasrSetContext()` 设置的测试用覆盖值，否则通过原生桥 `tinyasrAndroid.getRecognitionContext()` 读取本机设置）并在 `worker.postMessage` 的 `start` / `replay` / `file` 三条消息附带 `context`；`worker-src` 增加 `contextPtr` / `applyContext`，在 `newSession()`（`start` 与 `replay`）及 `tinyasr_file_new()`（`file`）之后调用 `tinyasr_session_set_context` / `tinyasr_file_set_context`（UTF-8 临时 C 字符串，空字段传 NULL，score=0 使用引擎默认，`finally` 释放），并回传 `{type:"context", kind, titleChars, descriptionChars, captionChars, score}`；页面 `onWorker` 处理该消息并记录 `window.__tinyasrLastContext` 与诊断日志（只记字符数/强度，不记正文）。WASM 二进制与识别算法未改。
-14. **未修改内容**：上游算法、WASM 二进制、识别逻辑、模型文件与 `web/tinyasr*.wasm` 均保持上游提交 `39021c5` 的原始内容；本应用打包的 `tinyasr.wasm`、`tinyasr-relaxed.wasm` 未做改动。
+14. **下载错误提示与错误响应体（v1.6.0）**：重写 `fetchModelFile` 的错误分支：先读取 `.gz` 响应的可读错误体；若 `.gz` 请求不是 404 则直接抛出（不再回退请求未打包的明文 `.onnx/.tzf` 文件），仅 404 时再回退并同样读取错误体；`getModel` 的下载失败提示对含“存储/空间/storage/Wi‑Fi/wifi/取消/cancel/无网络/no network”的错误不再追加“请检查网络后重试”。其余页面逻辑与 v1.5.1 相同。
+15. **未修改内容**：上游算法、WASM 二进制、识别逻辑、模型文件与 `web/tinyasr*.wasm` 均保持上游提交 `39021c5` 的原始内容；本应用打包的 `tinyasr.wasm`、`tinyasr-relaxed.wasm` 未做改动。
 
 ## 本应用新增代码的许可
 

@@ -147,13 +147,35 @@ function applyContext(kind, target, ctx) {
         'worker.postMessage({ type: "file", file, x, lang: code(file, L) }, [x.buffer]);',
         'worker.postMessage({ type: "file", file, x, lang: code(file, L), context: window.__tinyasrGetContext() }, [x.buffer]);')
 
+    # v1.6.0: surface the server's readable error body (e.g. storage precheck) in the page.
+    html = must_replace(html,
+        'async function fetchModelFile(name) {\n'
+        '  const r = await fetch(name + ".gz");\n'
+        '  if (r.ok) return r;\n'
+        '  const plain = await fetch(name);\n'
+        '  if (!plain.ok) throw new Error(`${name}: ${plain.status} ${plain.statusText}`);\n'
+        '  return plain;\n'
+        '}\n',
+        'async function fetchModelFile(name) {\n'
+        '  const r = await fetch(name + ".gz");\n'
+        '  if (r.ok) return r;\n'
+        '  let gzDetail = "";\n'
+        '  try { gzDetail = (await r.text()).trim(); } catch (e) {}\n'
+        '  if (r.status !== 404) throw new Error(gzDetail || `${name}.gz: ${r.status} ${r.statusText}`);\n'
+        '  const plain = await fetch(name);\n'
+        '  if (plain.ok) return plain;\n'
+        '  let plainDetail = "";\n'
+        '  try { plainDetail = (await plain.text()).trim(); } catch (e) {}\n'
+        '  throw new Error(plainDetail || gzDetail || `${name}: ${plain.status} ${plain.statusText}`);\n'
+        '}\n')
+
     # ---- visible JS strings ----
     pairs = [
         ('Auto-detect language', '自动检测语言（推荐）'),
         ('Downloading the ${esc(M.name)} model…', '正在下载 ${esc(M.name)} 模型…'),
         ('Loading the ${esc(M.name)} model…', '正在加载 ${esc(M.name)} 模型…'),
         ('Could not download ${esc(BASE + M.file)}: ${esc(err.message)}',
-         '模型下载失败（${esc(M.file)}）：${esc(err.message)}。请检查网络后重试。'),
+         '模型下载失败（${esc(M.file)}）：${esc(err.message)}${/存储|空间|storage|Wi‑Fi|wifi|取消|cancel|无网络|no network/i.test(String(err.message)) ? "" : "。请检查网络后重试"}'),
         ('Ready${m.threads > 1 ? ` (${m.threads} threads)` : ""}. The speech model downloads when you first use it (about 31 MB).',
          '准备就绪${m.threads > 1 ? `（${m.threads} 线程）` : ""}。模型不随应用打包；点击录音或选择语言后会自动检测并按需下载（约 30–38 MB）。'),
         ('status("Error: " + esc(m.text));', 'status("出错：" + esc(m.text));'),

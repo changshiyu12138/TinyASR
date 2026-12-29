@@ -8,6 +8,8 @@
     <!-- v1.2.1: optional "keep recording in the background" mode -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- v1.6.0: foreground service for ongoing model downloads (progress/pause/cancel notification) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -46,6 +48,12 @@
             android:name=".BackgroundRecordingService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- v1.6.0: keeps model downloads alive in the background and shows progress/pause/cancel. -->
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Dependency-free FileProvider equivalent: shares recordings/*.wav and their .txt transcripts. -->
         <provider
