@@ -104,4 +104,5 @@ pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck \
 - `build-apk.ps1` 每次都会清理并重建 `build/` 并同步 `assets/licenses/`；不要在 `build/` 里保存要提交的内容。
 - 生成物不要手改：`app/src/main/assets/web/index*.html`、`UiText.java`、`app/src/main/assets/licenses/*`（由构建同步）、`dist/*`（由门禁生成）。改源文件/根目录文档后再生成。
 - 测试、文档或发布脚本的改动可能改变 SPDX 文件数、源码包条目数、发布清单哈希；不要把“看起来只是文档”当成无影响，要按发布流程验证。
+- 托管 CI 在 Checkout 阶段报 `couldn't find remote ref <sha>`（三个作业同时失败）时，先确认远端 `main` 已包含该提交（`git ls-remote` 或 GitHub API）。这通常是推送后提交/Actions 事件可见性的短暂时序问题；待远端正向后重新运行或再推送触发即可，不要先改 checkout 配置。判断前先读失败作业的 check-run annotations，而不是只看“exit code 128”。
 - 端到端测试包含真实 WASM、虚拟麦克风与模型夹具；模拟器冒烟依赖 AVD/硬件加速，且在未提供 `-SmokeAvd` 时不会运行。不要用“E2E 通过”替代真机验证。
