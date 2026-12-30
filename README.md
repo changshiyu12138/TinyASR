@@ -1,8 +1,9 @@
 # TinyASR 安卓版
 
-**把 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) 的开源语音识别引擎装进 Android：离线语音转写、自动语种检测、模型按需下载、界面语言自动检测（简体中文 / English），长录音更稳（v1.6.6 修复连续语音只出草稿不提交），支持诊断日志搜索/筛选、下载与分享诊断包（可选脱敏），自动检测优先，并提供结构化阶段日志、完整英文文档，可复现源码包与发布清单（v1.6.7）、更可靠的诊断日志保存与检索（v1.6.8），以及离线模型包导入与 WebView 启动前能力预检（v1.6.9），以及 GitHub Actions 托管 CI、跨平台构建与 Android Lint 工程加固（v1.7.0）。**
+**把 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) 的开源语音识别引擎装进 Android：离线语音转写、自动语种检测、模型按需下载、界面语言自动检测（简体中文 / English），长录音更稳（v1.6.6 修复连续语音只出草稿不提交），支持诊断日志搜索/筛选、下载与分享诊断包（可选脱敏），自动检测优先，并提供结构化阶段日志、完整英文文档，可复现源码包与发布清单（v1.6.7）、更可靠的诊断日志保存与检索（v1.6.8）、离线模型包导入与 WebView 启动前能力预检（v1.6.9），以及 GitHub Actions 托管 CI、跨平台构建与 Android Lint 工程加固（v1.7.0）。**
 
 ![version](https://img.shields.io/badge/version-1.7.0-2f6feb)
+[![CI](https://github.com/rickqi/TinyASR/actions/workflows/ci.yml/badge.svg)](https://github.com/rickqi/TinyASR/actions/workflows/ci.yml)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
 ![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
 ![apk](https://img.shields.io/badge/APK-1.01%20MiB-informational)
@@ -131,7 +132,7 @@
 
 ## 兼容性与已知限制
 
-- **验证范围**：v1.7.0 为工程加固版本，应用行为与 v1.6.9 相同；在 Windows 本地完成最终发布门禁（可复现构建两次一致、APK 校验 `APK_CHECK_OK`、Android 15（API 35）ATD 模拟器（WebView 124）`SMOKE_OK`、源码包/发布清单），主机门禁含 **271 项 JVM 断言**、中英文页面契约（中文 62 必需 + 11 禁止、英文 23 必需）、Chrome E2E（含 4 个虚拟麦克风实时用例）、Android Lint **0 error / 41 warning**、Lint 包装器单测 35 项、模型夹具单测 17 项与发布工具单测 52 项；APK 静态校验为 37 条目、23 个 Java 类、7 项权限，`UiText` 579 条、SPDX 62 个自有源码文件、源码包 171 条目。WSL Ubuntu 22.04（PowerShell 7.7.1、JDK 17、Python 3.10、Node 20、Android SDK 35）实测主机门禁与临时密钥 APK 构建/签名通过；macOS 未测。GitHub Actions 工作流文件已生成并在本地解析校验，但**未在 GitHub 实际运行**（未推送）；Linux 主机 E2E 未运行（无 SAPI 语音夹具），Windows 托管 E2E 仅在 Zira+Huihui 语音可用时执行。v1.6.9 在离线导入、预检与模拟器上的实测保留在 [TEST-REPORT.md](TEST-REPORT.md) 与下文；**v1.6.6 的 WASM 修复、v1.6.8 的日志改动、v1.6.9 的离线导入/预检与 v1.7.0 的版本更新均尚未在实体真机上复测**，**64 项**真机清单见 [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md)。
+- **验证范围**：v1.7.0 为工程加固版本，应用行为与 v1.6.9 相同；在 Windows 本地完成最终发布门禁（可复现构建两次一致、APK 校验 `APK_CHECK_OK`、Android 15（API 35）ATD 模拟器（WebView 124）`SMOKE_OK`、源码包/发布清单），主机门禁含 **271 项 JVM 断言**、中英文页面契约（中文 62 必需 + 11 禁止、英文 23 必需）、Chrome E2E（含 4 个虚拟麦克风实时用例）、Android Lint **0 error / 41 warning**、Lint 包装器单测 35 项、模型夹具单测 17 项与发布工具单测 52 项；APK 静态校验为 37 条目、23 个 Java 类、7 项权限，`UiText` 579 条、SPDX 62 个自有源码文件、源码包 172 条目。WSL Ubuntu 22.04（PowerShell 7.7.1、JDK 17、Python 3.10、Node 20、Android SDK 35）实测主机门禁与临时密钥 APK 构建/签名通过；macOS 未测。GitHub Actions 工作流文件已加入仓库，推送后由托管 runner 运行，状态见 [Actions 运行记录](https://github.com/rickqi/TinyASR/actions/workflows/ci.yml)；Linux 主机 E2E 未运行（无 SAPI 语音夹具），Windows 托管 E2E 仅在 Zira+Huihui 语音可用时执行。v1.6.9 在离线导入、预检与模拟器上的实测保留在 [TEST-REPORT.md](TEST-REPORT.md) 与下文；**v1.6.6 的 WASM 修复、v1.6.8 的日志改动、v1.6.9 的离线导入/预检与 v1.7.0 的版本更新均尚未在实体真机上复测**，**64 项**真机清单见 [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md)。
 - **WebView 要求**：系统 WebView 需支持 WebAssembly SIMD 与 `DecompressionStream`（Chromium/WebView 91+，建议 110+）；启动前先探测 WebAssembly（Module/Instance/Memory/validate）、Worker、fetch/Response、Blob、TextDecoder、AudioContext、AudioWorkletNode/addModule、OfflineAudioContext 等必需能力，缺失时给出升级指引；`getUserMedia` 非必需（可回退原生 AudioRecord），SharedArrayBuffer/crossOriginIsolated 非必需（单线程回退）。
 - **离线与模型**：首次使用及新语种可联网下载对应模型，也可通过“导入离线模型”提供本地官方文件（仅接受内置清单中的 41 个名称与对应大小/SHA-256）；38 个语言包合计约 1.26 GiB，全部就绪后可离线使用所有语言。在线下载仍只走 `hf-mirror.com` 与 `huggingface.co` 的固定 revision；均不可达时需自行添加可达镜像并重新发布。
 - **界面语言**：界面仅提供简体中文与 English，其他系统语言统一回退 English；手动切换会重新加载界面与页面并丢失当前未保存的转写，录音、重新转写或下载进行中禁止切换。English 界面下内置的 `PRIVACY_en.md`、`CHANGELOG_en.md`、`CHANGES_en.md` 提供完整英文正文，简体中文界面显示对应中文版；GPL 与上游第三方通知保持英文原文；真机系统语言/区域与各厂商 ROM 行为待验证。
@@ -143,7 +144,7 @@
 - **诊断日志保存与检索边界（v1.6.8）**：日志最多保留当前段 + 上一滚动段（每段约 2 MiB，超过后写新段；更早内容会被覆盖），清空（有确认）会同时删除两段日志与结构化事件；对话框是打开/刷新时的快照，录音等持续写日志时需点“刷新”。`previous exit marker` 只能在 Activity 正常 `onDestroy(isFinishing)` 时写入干净标记；无标记只表示上次进程未正常结束，不能区分强制停止、系统杀进程、原生崩溃或 ANR，原生崩溃仍需 `logcat -b crash`/系统日志。自动化覆盖 JVM 与模拟器实测；真实设备上的日志对话框布局、刷新/清空确认与长时滚动保留仍待真机复验。
 - **离线导入边界（v1.6.9）**：仅接受官方原始 `.gz` 或 ZIP（根或单一顶层目录），不会解压/重打包模型，也不提供“导出离线包”；ZIP 需整包通过名称/路径/重复条目预检。校验与写入在后台线程进行，导入期间其他下载被拒绝、删除/清空缓存被拒绝；已有有效缓存跳过，损坏缓存仅在导入文件完整校验成功后替换。完整语言包较大（30–38 MiB），低端机校验/写入耗时仍待真机量化；ATD 镜像不含系统文件选择器，模拟器验证使用了临时测试选择器，真实设备仍待验证。
 - **启动预检与冒烟边界（v1.6.9）**：预检在加载主页面之前运行（3 秒超时），不会读取音频/转写内容；无法在启动前逐项验证 SIMD 等所有引擎特性，若页面随后仍失败继续使用原有准备失败页/引擎恢复。真实旧 WebView 的负向对话框仅由策略单测覆盖；`android_smoke.py` 首版不覆盖模型下载与转写，且不进入默认六步 CI。
-- **工程与 CI 边界（v1.7.0）**：托管工作流文件已生成但尚未在 GitHub 运行；Windows 托管 E2E 依赖镜像中安装 Zira 与 Huihui SAPI 语音，缺少时自动跳过并写 notice；Ubuntu 仅运行主机门禁（跳过 E2E）与临时密钥 APK 冒烟，不产出发布签名 APK；macOS 未验证。Android Lint 仅以 Error/Fatal 为阻断条件，41 条 Warning 仍待评估；本版未接入专用 SAST。CI 模型下载器依赖 `hf-mirror.com`/`huggingface.co` 与 GitHub 网络，离线环境需预先提供模型或 `-SkipE2e`。
+- **工程与 CI 边界（v1.7.0）**：托管工作流文件的运行状态以 [Actions](https://github.com/rickqi/TinyASR/actions/workflows/ci.yml) 为准；Windows 托管 E2E 依赖镜像中安装 Zira 与 Huihui SAPI 语音，缺少时自动跳过并写 notice；Ubuntu 仅运行主机门禁（跳过 E2E）与临时密钥 APK 冒烟，不产出发布签名 APK；macOS 未验证。Android Lint 仅以 Error/Fatal 为阻断条件，41 条 Warning 仍待评估；本版未接入专用 SAST。CI 模型下载器依赖 `hf-mirror.com`/`huggingface.co` 与 GitHub 网络，离线环境需预先提供模型或 `-SkipE2e`。
 - **发布制品边界（v1.6.7）**：
 - 其他细节（可复现构建边界、模拟器无音频限制、导出回退、合并字幕偏移、版本与字符上限、第三方分享接收等）见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（“已知限制与验证边界”一节）。
 
@@ -182,16 +183,23 @@ python tools\test_release_artifacts.py
 python tools\release_artifacts.py --root .
 ```
 
-- 产物为 `dist/TinyASR-Android-1.7.0.apk`；`-CheckRepro` 在同机同工具链同签名密钥下验证两次构建 5 个阶段与最终 APK 字节一致（v1.7.0：1,059,615 字节 / `b77e05b6…`，37 个 ZIP 条目、7 项权限、23 个 Java 类）。第 6 步同时产出 `dist/TinyASR-Android-1.7.0-source.zip`（171 条目）与 `dist/TinyASR-Android-1.7.0-release.json`（SPDX 62 个源码文件、发布工具 52 项）；为避免包内文档自引用，源码包与发布清单自身的哈希只写入发布清单，不写入源码包内文档。
-- **GitHub Actions 托管 CI（v1.7.0）**：`.github/workflows/ci.yml` 的 `host` 作业在 `windows-latest` 与 `ubuntu-latest` 上运行模型夹具下载、CI 辅助工具单测及 `tools/ci.ps1 -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint`（Linux 跳过 E2E；Windows 仅在 Zira+Huihui 语音都存在时运行 E2E）；`apk-smoke` 在 Ubuntu 上用临时测试密钥构建 APK 并调用 `check_apk.py --cert-sha256` 校验，不使用发布密钥、不上传 APK。工作流权限为只读且不需要 Secret；YAML 已在本地解析校验，**尚未在 GitHub 实际运行**（本次未推送）。
+- 产物为 `dist/TinyASR-Android-1.7.0.apk`；`-CheckRepro` 在同机同工具链同签名密钥下验证两次构建 5 个阶段与最终 APK 字节一致（v1.7.0：1,059,615 字节 / `b77e05b6…`，37 个 ZIP 条目、7 项权限、23 个 Java 类）。第 6 步同时产出 `dist/TinyASR-Android-1.7.0-source.zip`（172 条目）与 `dist/TinyASR-Android-1.7.0-release.json`（SPDX 62 个源码文件、发布工具 52 项）；为避免包内文档自引用，源码包与发布清单自身的哈希只写入发布清单，不写入源码包内文档。
+- **GitHub Actions 托管 CI（v1.7.0）**：`.github/workflows/ci.yml` 的 `host` 作业在 `windows-latest` 与 `ubuntu-latest` 上运行模型夹具下载、CI 辅助工具单测及 `tools/ci.ps1 -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint`（Linux 跳过 E2E；Windows 仅在 Zira+Huihui 语音都存在时运行 E2E）；`apk-smoke` 在 Ubuntu 上用临时测试密钥构建 APK 并调用 `check_apk.py --cert-sha256` 校验，不使用发布密钥、不上传 APK。工作流权限为只读且不需要 Secret；YAML 已在本地解析校验，推送/PR 后由 GitHub Actions 自动运行，实际结果见 [Actions 运行记录](https://github.com/rickqi/TinyASR/actions/workflows/ci.yml) 与 [TEST-REPORT.md](TEST-REPORT.md)。
 - **Android Lint（v1.7.0）**：`tools/android_lint.py` 在无 Gradle 工程上通过临时 manifest 注入 minSdk 26/targetSdk 35，使用 SDK 独立 `lint` 分析源码、资源与平台 jar；Error/Fatal 失败、Warning 报告。`ci.ps1 -WithLint` 先运行 35 项包装器单测再运行 lint；报告写入 `build/lint/lint-results.txt` 与 `.xml`。当前 0 error / 41 warning，Warning 明细见 `TEST-REPORT.md` §v1.7.0。`-WithLint` 仍为可选，不改变默认六步。
 - `prepare_web_assets.py` 默认从本仓库同级的 `tinyasr/web` 读取上游页面与单线程 WASM（也可用 `--src/--out` 指定）；当前 WASM 由同级 `tinyasr/src/session.rs` 依次应用 `tools/patches/tinyasr-session-overdue.patch`（v1.6.2）与 `tools/patches/tinyasr-session-commit.patch`（v1.6.6）后，用 `web/build.sh` 的单线程命令重编（仅 `tinyasr.wasm` 与 `tinyasr-relaxed.wasm`；`tinyasr-mt*` 未改）。`ci.ps1` 默认从同级 `tinyasr/models` 取模型（`-ModelsDir` 可覆盖；无模型时 `-SkipE2e`），并从同级 `tinyasr` 收集源码包所需的上游源码快照（`-UpstreamDir` 可覆盖；`-SkipReleaseArtifacts` 可跳过第 6 步，需自行保证发布合规检查）。页面补丁规则与契约测试需与上游版本同步维护，详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
-- 签名密钥已移出仓库；请把密钥与口令保存在密码管理器或 CI Secret 中。构建脚本会把 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`CHANGES.md`、`PRIVACY.md`、`CHANGELOG.md` 及其英文版 `*_en.md` 同步进 APK 的 `assets/licenses/`。`tools/release_artifacts.py` 会为源码包写入 `SOURCE-README.md` 与 `SOURCE-MANIFEST.sha256`，并核验全部自有源码的 SPDX 头与发布清单。源码包同时纳入 `.github/workflows/ci.yml`。
+- 签名密钥已移出仓库；请把密钥与口令保存在密码管理器或 CI Secret 中。构建脚本会把 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`CHANGES.md`、`PRIVACY.md`、`CHANGELOG.md` 及其英文版 `*_en.md` 同步进 APK 的 `assets/licenses/`。`tools/release_artifacts.py` 会为源码包写入 `SOURCE-README.md` 与 `SOURCE-MANIFEST.sha256`，并核验全部自有源码的 SPDX 头与发布清单。源码包同时纳入 `.github/workflows/ci.yml` 与 `AGENTS.md`。
+
+## 开发与贡献
+
+- 维护者与编码代理开始修改前请阅读 [AGENTS.md](AGENTS.md)：其中列出构建/测试命令、必须保留的约束、版本发布与文档同步流程，以及未验证项的报告要求。
+- 架构、页面补丁、WASM 重建、模型下载与限制详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)；验证记录与历史哈希见 [TEST-REPORT.md](TEST-REPORT.md)。
+- 托管 CI 为 [.github/workflows/ci.yml](.github/workflows/ci.yml)：在 push/PR 时运行 Windows/Ubuntu 主机门禁与 Ubuntu 临时密钥 APK 冒烟，不需要仓库 Secret；发布签名仍需本地密钥。提交前至少运行相关测试并同步文档计数，不要提交密钥、模型权重、TTS 语音样例、`build/` 或 `dist/old/`。
 
 ## 项目文档
 
 | 文档 | 内容 |
 |---|---|
+| [AGENTS.md](AGENTS.md) | 维护者/编码代理指南：目录、常用命令、硬性约束、发布流程、CI 与证据记录规则 |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 架构与源码结构、WASM 长录音补丁与重建、引擎出错恢复、诊断包、Web 补丁与英文页面生成、界面语言检测、模型下载与校验、下载通知、安全实现、发布门禁、完整限制与截图说明 |
 | [CHANGELOG.md](CHANGELOG.md) / [CHANGELOG_en.md](CHANGELOG_en.md) | 全部版本更新日志（应用内“功能与更新 → 版本更新信息”按界面语言离线查看对应版本） |
 | [PRIVACY.md](PRIVACY.md) / [PRIVACY_en.md](PRIVACY_en.md) | 隐私政策（本地处理、权限、数据、日志与删除；中英文版本） |

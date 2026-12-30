@@ -37,6 +37,7 @@ ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 
 ANDROID_TOP_FILES = (
     ".gitignore",
+    "AGENTS.md",
     "build-apk.ps1",
     "CHANGELOG.md",
     "CHANGELOG_en.md",
