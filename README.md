@@ -1,11 +1,11 @@
 # TinyASR 安卓版
 
-**把 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) 的开源语音识别引擎装进 Android：离线语音转写、自动语种检测、模型按需下载、界面语言自动检测（简体中文 / English），长录音更稳（v1.6.6 修复连续语音只出草稿不提交），支持诊断日志搜索/筛选、下载与分享诊断包（可选脱敏），自动检测优先，并提供结构化阶段日志、完整英文文档，可复现源码包与发布清单（v1.6.7），以及更可靠的诊断日志保存与检索（v1.6.8）。**
+**把 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) 的开源语音识别引擎装进 Android：离线语音转写、自动语种检测、模型按需下载、界面语言自动检测（简体中文 / English），长录音更稳（v1.6.6 修复连续语音只出草稿不提交），支持诊断日志搜索/筛选、下载与分享诊断包（可选脱敏），自动检测优先，并提供结构化阶段日志、完整英文文档，可复现源码包与发布清单（v1.6.7）、更可靠的诊断日志保存与检索（v1.6.8），以及离线模型包导入与 WebView 启动前能力预检（v1.6.9）。**
 
-![version](https://img.shields.io/badge/version-1.6.8-2f6feb)
+![version](https://img.shields.io/badge/version-1.6.9-2f6feb)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
 ![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
-![apk](https://img.shields.io/badge/APK-0.98%20MiB-informational)
+![apk](https://img.shields.io/badge/APK-1.01%20MiB-informational)
 
 > **非官方项目**：本应用是社区对 TinyASR 官方 WebAssembly 引擎与网页演示的原生 Android 封装，与 Telegram、dkaraush 及上游作者无隶属或背书关系；未使用 Telegram 名称或 Logo。应用及分发的 TinyASR 引擎、模型适用 **GPL-3.0-or-later**。
 
@@ -19,7 +19,7 @@
 | <img src="docs/screenshots/04-download-paused.png" width="250" alt="下载与缓存：已暂停，可继续或取消"> | <img src="docs/screenshots/05-onboarding.png" width="250" alt="首次使用引导第一步：准备模型与下载设置"> | <img src="docs/screenshots/06-failure.png" width="250" alt="首次准备未完成：错误摘要、重试、网络设置与离线说明"> |
 | 暂停后保留已下载进度；可继续或取消 | 三步了解模型下载、权限与隐私 | 断网或失败时给出原因与可操作建议 |
 
-> 简体中文截图采集自 v1.6.0（v1.6.1 的中文界面与页面保持不变）；English 截图采集自 v1.6.1（v1.6.4 将英文自动检测选项缩短为 “Auto-detect language”，其余界面一致）；诊断日志截图 12/13 采集自 v1.6.3 最终 APK（v1.6.4/v1.6.5 未改诊断对话框竖屏外观；v1.6.5 的脱敏选项位于下载/分享确认框；v1.6.6 仅替换 WASM、v1.6.7 仅调整许可头与发布制品，界面不变；v1.6.8 在诊断日志计数行新增“刷新”按钮并更新搜索提示，故截图 12/13 的控件与新版本略有差异）。截图均为 Android 15（API 35）ATD 模拟器、1080×1920、浅色主题，未做界面合成；示例转写使用本机合成的 17 秒英文 TTS 音频。该模拟器镜像不含系统状态栏，因此截图未展示通知栏（通知栏下载功能已实现并验证，见 [TEST-REPORT.md](TEST-REPORT.md)）。
+> 简体中文截图采集自 v1.6.0（v1.6.1 的中文界面与页面保持不变）；English 截图采集自 v1.6.1（v1.6.4 将英文自动检测选项缩短为 “Auto-detect language”，其余界面一致）；诊断日志截图 12/13 采集自 v1.6.3 最终 APK（v1.6.4/v1.6.5 未改诊断对话框竖屏外观；v1.6.5 的脱敏选项位于下载/分享确认框；v1.6.6 仅替换 WASM、v1.6.7 仅调整许可头与发布制品，界面不变；v1.6.8 在诊断日志计数行新增“刷新”按钮并更新搜索提示、v1.6.9 在“下载与缓存”新增“导入离线模型”按钮，故截图 12/13 与 03–06 的控件与新版本略有差异）。截图均为 Android 15（API 35）ATD 模拟器、1080×1920、浅色主题，未做界面合成；示例转写使用本机合成的 17 秒英文 TTS 音频。该模拟器镜像不含系统状态栏，因此截图未展示通知栏（通知栏下载功能已实现并验证，见 [TEST-REPORT.md](TEST-REPORT.md)）。
 
 ### 诊断与无障碍（v1.6.3）
 
@@ -47,7 +47,7 @@
 | 系统语言为 English 时自动进入英文界面 | 同一段英文 TTS 在英文界面下的转写结果与时间轴 | 默认跟随系统；可手动选择简体中文或 English |
 | **English 首次使用引导** | **English 首次准备失败页** | 环境说明 |
 | <img src="docs/screenshots/10-onboarding-en.png" width="250" alt="English onboarding step 1 of 3"> | <img src="docs/screenshots/11-failure-en.png" width="250" alt="English first-time setup incomplete dialog"> | 截图来自 Android 15 ATD 模拟器，未含系统状态栏；实体机麦克风、音频路由与通知栏点按等真机项见 [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md)。 |
-| 清空数据后首次启动的三步引导（1/3） | 断网首启显示英文失败页；恢复网络后可重试 | 当前真机验证清单共 62 项 |
+| 清空数据后首次启动的三步引导（1/3） | 断网首启显示英文失败页；恢复网络后可重试 | 当前真机验证清单共 64 项 |
 
 ## 功能亮点
 
@@ -67,27 +67,28 @@
 - **长录音连续提交修复（v1.6.6）**：修复中文长句在 `Session.open` 只有一个词片时提交逻辑永不触发的问题（句末分支需至少 2 个词片、CAP 回退同样要求 >1 个词片），并避免最新句末未就绪时提前返回而跳过 CAP 回退；未提交区达到 20 秒即强制冻结整个词片，切点不携带左上下文以避免跨切点词片被过滤。录音过程中即可看到已提交段落与时间轴分段，Worker 不再因开放区反复扩大而落后于实时；补丁见 `tools/patches/tinyasr-session-commit.patch`。
 - **发布工程与合规收尾（v1.6.7）**：全部自有源码（Java、Python、PowerShell，含生成器模板与新发布工具）统一加入 `SPDX-License-Identifier: GPL-3.0-or-later` 与版权行；`tools/ci.ps1` 新增第 6 步，运行发布工具单测并自动生成 `dist/TinyASR-Android-1.6.7-source.zip`（Android 工程 + 已应用 v1.6.2/v1.6.6 补丁的上游引擎源码快照，含 `SOURCE-README.md` 与 `SOURCE-MANIFEST.sha256`）和 `dist/TinyASR-Android-1.6.7-release.json`（APK、源码包、WASM、页面、模型清单与补丁的哈希/大小）；源码包两次生成字节一致，发布清单写入后重新计算结果校验。本版未改功能、页面、WASM 或模型。
 - **日志保存与检索修复（v1.6.8）**：`tinyasr.log` 单段上限提高到 2 MiB，保留当前段与上一滚动段，查看/搜索/导出时合并读取（`events.jsonl` 同样合并 `events.old.jsonl`），长录音滚动后不再丢前半段；页面引擎/启动/模型下载错误改记为 `ERROR`，搜索提示改为实际存在的 `tag:page-status / level:error`；日志搜索改用可复用索引在后台执行（150 ms 防抖），新增“刷新”按钮；导出/清空后保持搜索筛选一致，清空增加二次确认，复制失败有提示与日志；对话框打开/关闭、刷新、筛选、复制、清空等操作写入日志摘要（不记录搜索原文）；每进程只记一次 `app process start`，并用 `clean exit marker`、`onTrimMemory`/`onLowMemory` 辅助区分正常退出、强停/系统杀进程或异常退出。
+- **离线模型导入、WebView 启动预检与模拟器冒烟（v1.6.9）**：“下载与缓存”新增“导入离线模型”，可通过系统文件选择器选择一个或多个官方 `.gz` 文件或 ZIP；逐文件按内置清单校验精确大小与 SHA-256 后进入同一私有缓存（校验失败/未知文件/路径穿越/重复/超限/空间或限额不足不留残留），导入期间拒绝下载/删除/清空，已有有效缓存跳过，损坏缓存仅在成功后替换。启动主页面之前先用本地 `capability.html` 检查 WebAssembly、Worker、fetch、Blob、AudioWorklet 等必需能力；缺失或超时显示“重试 / 打开 WebView 设置 / 退出应用”指引，不加载主页面也不授予 JS 桥信任。新增 `tools/android_smoke.py` 与 `ci.ps1 -SmokeAvd`（可选，不改变默认六步），自动验证安装/启动/预检/主页面/诊断对话框与干净退出；无新增权限，页面/WASM/模型清单未变。
 
 ## 下载与安装
 
-### 当前版本：1.6.8（versionCode 21）
+### 当前版本：1.6.9（versionCode 22）
 
 | 项目 | 内容 |
 |---|---|
-| 安装包 | [dist/TinyASR-Android-1.6.8.apk](dist/TinyASR-Android-1.6.8.apk)（1,030,871 字节 / 0.98 MiB） |
-| SHA-256 | `6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290` |
-| 源码包 / 发布清单 | [dist/TinyASR-Android-1.6.8-source.zip](dist/TinyASR-Android-1.6.8-source.zip) / [dist/TinyASR-Android-1.6.8-release.json](dist/TinyASR-Android-1.6.8-release.json)（哈希与大小见发布清单） |
+| 安装包 | [dist/TinyASR-Android-1.6.9.apk](dist/TinyASR-Android-1.6.9.apk)（1,055,519 字节 / 1.01 MiB） |
+| SHA-256 | `85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd` |
+| 源码包 / 发布清单 | [dist/TinyASR-Android-1.6.9-source.zip](dist/TinyASR-Android-1.6.9-source.zip) / [dist/TinyASR-Android-1.6.9-release.json](dist/TinyASR-Android-1.6.9-release.json)（哈希与大小见发布清单） |
 | 包名 / 签名 | `com.tinyasr.mobile`；v2+v3 签名；证书 SHA-256 `b2f7280033e7a71af466f9129d1d3188e5d1d2434ffaf0508fcaec12994f65c7`（与 1.1.x 相同，可直接覆盖升级并保留缓存、设置、已保存录音、时间轴、转写版本与识别上下文） |
-| 系统要求 | Android 8.0+（minSdk 26，targetSdk 35）；系统 WebView 需支持 WebAssembly SIMD 与 `DecompressionStream`（Chromium/WebView 91+，建议 110+） |
+| 系统要求 | Android 8.0+（minSdk 26，targetSdk 35）；系统 WebView 需支持 WebAssembly SIMD 与 `DecompressionStream`（Chromium/WebView 91+，建议 110+）；v1.6.9 启动前会探测核心能力并给出升级指引 |
 
 **安装步骤**
 
-1. 下载 [APK](dist/TinyASR-Android-1.6.8.apk)，在系统提示中允许安装未知来源应用；或 `adb install -r dist/TinyASR-Android-1.6.8.apk`。
-2. 首次打开保持联网：应用会自动下载并校验基础组件，状态变为“准备就绪”。
+1. 下载 [APK](dist/TinyASR-Android-1.6.9.apk)，在系统提示中允许安装未知来源应用；或 `adb install -r dist/TinyASR-Android-1.6.9.apk`。
+2. 首次打开保持联网：应用会自动下载并校验基础组件，状态变为“准备就绪”；也可在“模型缓存 → 导入离线模型”中选择本机官方 `.gz`/ZIP 文件离线准备。
 3. 按三步引导了解模型下载、麦克风权限和隐私；首次录音时允许麦克风权限。默认可自动检测语种，也可手动选择语言。
 4. 首次使用某种语言时将下载对应语言包；下载完成后即可离线使用。
 
-> 本版本新增（1.6.8）：日志保存与检索优化——单段 2 MiB 并合并当前与滚动日志/事件、页面错误改为 `ERROR`、可复用索引后台搜索、刷新按钮、导出/清空后筛选一致、清空二次确认、操作留痕与退出标记；JVM 增至 **224 项**（`LogFilterTest` 31 项）。页面、WASM、模型清单与权限未改。上一版 1.6.7 的发布工程与合规收尾及更早功能全部保留。完整历史见 [CHANGELOG.md](CHANGELOG.md)，英文版见 [CHANGELOG_en.md](CHANGELOG_en.md)。
+> 本版本新增（1.6.9）：离线模型导入、WebView 启动前能力预检与模拟器冒烟——可在“下载与缓存”中选择官方 `.gz` 或 ZIP，按清单校验 SHA-256/大小后进入私有缓存并在需时离线使用；启动前探测必需 WebView 能力，缺失时给出“重试 / 打开 WebView 设置 / 退出应用”；新增 `tools/android_smoke.py`（可选 `ci -SmokeAvd`）验证安装、启动、诊断与干净退出。JVM 增至 **271 项**（新增离线导入策略 36 项、预检策略 11 项）；`UiText` 579 条。页面、WASM、模型清单与 7 项权限未改；上一版 1.6.8 的日志优化及更早功能全部保留。完整历史见 [CHANGELOG.md](CHANGELOG.md)，英文版见 [CHANGELOG_en.md](CHANGELOG_en.md)。
 
 ## 快速上手
 
@@ -98,6 +99,9 @@
 - **字幕**：底部“时间轴”可复制带时间轴文本、导出当前片段 SRT/VTT、导出全部片段字幕 ZIP、导出合并 SRT，或分享字幕文本/文件。
 - **热词**：菜单 → 识别上下文（热词 / 术语）；保存后对下一次识别生效，菜单会显示“已设置”。
 - **下载管理**：底部“模型缓存”或菜单 → 下载与缓存；可暂停/继续/取消、按项删除、设置仅 Wi‑Fi 与缓存上限。下载期间切到后台，系统通知栏会显示进度。
+- **离线模型**：底部“模型缓存”或菜单 → 下载与缓存 → “导入离线模型”，选择一个或多个官方 `.gz` 文件或含这些文件的 ZIP（根目录或单一顶层目录）。校验通过后写入私有模型缓存，无网络时也可使用；基础组件为 `silero_vad.onnx.gz`、`tinylid.bin.gz`、`tinypar.tpar.gz`，语言包按文件名对应语种。导入前请确保未在下载、空间与缓存限额充足；失败不会留下临时文件或污染已有有效缓存。
+- **找不到文件选择器时**：Android 11+ 的 Manifest 已声明 `<queries>` 以发现系统选择器；部分精简或容器系统可能未提供文档选择器，此时页面会提示未找到系统文件选择器，应用无法读取本地 `/sdcard` 路径。可确认系统文档/文件提供者已启用，或改用联网下载模型。
+- **WebView 兼容性**：应用启动时先运行本地能力探测；若系统 WebView 过旧或不可用，会显示缺失能力与可操作提示（重试 / 打开 WebView 设置 / 退出应用）。请通过系统更新 Android System WebView 或 Chrome。
 - **界面语言**：菜单 → 界面语言（跟随系统 / 简体中文 / English）；选择后确认会重新加载界面与页面（当前页面未保存的转写文字会丢失），录音、重新转写或模型下载进行中时请先结束。
 - **诊断**：菜单 → 诊断日志，可按关键词、`tag:`、`level:` 筛选并查看计数（多个条件用空格分隔并同时满足，如 `level:error tag:page-status`；不区分大小写），输入后稍候即可看到后台筛选结果；计数右侧点“刷新”可读取最新日志并保留当前搜索条件。“复制”只复制当前筛选结果；“下载诊断”生成 ZIP 到“下载/TinyASR/”或“分享诊断”交给其他应用（含 `report.txt`、`page-diagnostic.json`、`tinyasr.log`、`events.jsonl`，不受当前筛选影响，日志包含当前与上一滚动段）；确认框可勾选“脱敏导出”隐藏设备标识、系统属性及日志中的路径/文件名（默认不勾选；掩码为尽力而为）。“清空”会先要求确认，并同时清除滚动日志与结构化事件。求助时请附上诊断包，其中不含转写正文或音频。
 - **通知权限**：菜单 → 录制与后台设置，可查看通知权限状态（已允许 / 未允许 / Android 12 及以下无需授权）；点按可申请权限或进入系统通知设置。
@@ -116,6 +120,7 @@
 
 - **本机处理**：语音识别、转写、时间轴与字幕生成全部在本机完成，音频与转写文字不会上传；应用无账号、无广告、无统计或追踪 SDK。
 - **界面语言（v1.6.1）**：应用读取系统语言以自动选择简体中文或 English 界面；手动选择仅保存在本机 SharedPreferences（`settings` 的 `ui_language`），不上传，不改变音频、转写或模型；切换语言会重新加载界面与页面。
+- **离线模型导入与启动预检（v1.6.9）**：通过系统文件选择器选择的离线模型仅在本机校验并写入私有缓存，不联网、不上传；启动前能力探测只检查浏览器特性，不读取音频或转写正文。清单与 7 项权限未变（`AndroidManifest.xml` 仅增加 `<queries>` 以发现系统文件选择器，不新增权限）。
 - **录音与导出**：默认不保存录音；只有点击“保存本次录音”或开启自动保存后，才以 WAV 写入应用私有目录并生成 `.json` 元数据。字幕/日志在您主动点击导出时写入公共“下载/TinyASR/”；录音导出在 Android 10+ 通过 MediaStore 写入“音乐/TinyASR/”，不新增存储权限。
 - **诊断日志与诊断包**：仅在本机生成，包含设备/系统属性、WebView 版本、权限、下载、页面引擎状态（录音/音频统计、转写字数、恢复次数）、错误堆栈与 v1.6.4 结构化阶段事件（`events.jsonl`：启动就绪、模型下载/缓存/加载、首字延迟），不包含转写正文、录音音频、文件内容、位置或联系人；仅在您点击“下载诊断/复制/分享”时离开设备。v1.6.5 可在确认框勾选“脱敏导出”以隐藏设备标识、系统属性、UA、常见路径/文件名（尽力而为；默认不勾选，详细说明见 [PRIVACY.md](PRIVACY.md)）。
 - **配置**：`allowBackup=false`、`usesCleartextTraffic=false`；WebView 启用 CSP、限制外部请求、关闭文件 URL 跨域/定位/表单保存，JS 桥仅保留必要方法并校验受信页面；复制文本在 Android 13+ 标记为敏感剪贴板内容。
@@ -125,9 +130,9 @@
 
 ## 兼容性与已知限制
 
-- **验证范围**：v1.6.8 在主机 Chrome E2E、本地发布门禁与 Android 15（API 35）ATD 模拟器（WebView 124）中验证。自动化门禁通过：**224 项 JVM 断言**（`DiagnosticPackTest` 50、`LogFilterTest` 31、`UiTextTest` 33 等；日志索引复用、page-status 错误检索、2000 条日志检索）；中英文页面契约（中文 62 必需 + 11 禁止、英文 23 必需，页面字节与 v1.6.7 相同）；`UiText` 映射 528 条；APK 静态校验；中文/英文页面 E2E（真实 WASM 文件转写、诊断快照、引擎错误恢复、4 个虚拟麦克风实时用例：3 个语言检测 + 1 个连续中文提交，约 22–23 秒时 `paragraphs=1`、`segments=5`）；浏览器端两次运行与两次构建分别一致；SPDX 头 50 个文件、源码包与发布清单门禁通过。**模拟器实测（v1.6.8）**：诊断日志打开（509 条目）、`tag:page-status` 筛选（37/509）、复制当前筛选结果（3,721 字符）、刷新后保留筛选并更新计数（37/514）、导出 ZIP 为 4 条目且 `report.txt` 含 `Log retention:`、导出后筛选仍为 `tag:page-status` 且计数更新；清空确认框的取消/确认均生效并记录日志；干净退出后新进程记录 `previous exit marker: clean onDestroy at …`，`am kill` 后新进程记录 `absent`，后台切换记录 `onTrimMemory level=20`；向模拟器注入 `tinyasr.old.log`/`events.old.jsonl` 后，合并检索命中的旧日志可在导出 ZIP 的 `tinyasr.log` 与 `events.jsonl` 中找到。v1.6.5 的模拟器实测保留：未脱敏诊断 ZIP 含原始设备标识；勾选脱敏后 ZIP 为 4 条目且无原始型号/UA/系统属性/路径泄露、保留 Android 版本与模型缓存诊断；150% 字体下下载/分享确认框按钮与复选框完整。**v1.6.6 的 WASM 修复与 v1.6.8 的日志对话框/新保存策略尚未在实体真机上复测**，**62 项**真机清单见 [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md)。
-- **WebView 要求**：系统 WebView 需支持 WebAssembly SIMD 与 `DecompressionStream`（Chromium 91+，建议 110+）；过旧时页面启动失败，可更新 Android System WebView。
-- **离线与模型**：首次使用及新语种需联网下载对应模型；38 个语言包合计约 1.26 GiB，全部下载可离线使用所有语言。模型仅从 `hf-mirror.com` 与 `huggingface.co` 的固定 revision 下载；所在网络均不可达时需自行添加可达镜像并重新发布。
+- **验证范围**：v1.6.9 在主机 Chrome E2E、本地发布门禁与 Android 15（API 35）ATD 模拟器（WebView 124）中验证。自动化门禁通过：**271 项 JVM 断言**（`DiagnosticPackTest` 50、`LogFilterTest` 31、`UiTextTest` 33、新增 `OfflineImportPolicyTest` 36 与 `WebViewCapabilityPolicyTest` 11 等）；中英文页面契约（中文 62 必需 + 11 禁止、英文 23 必需，页面字节与 v1.6.7 相同）；`UiText` 映射 579 条（571 中文文案 + 8 标点）；APK 静态校验（37 条目、23 个 Java 类、7 项权限）；Chrome E2E（真实 WASM 文件转写、诊断快照、引擎错误恢复、4 个虚拟麦克风实时用例：3 个语言检测 + 1 个连续中文提交）；浏览器端两次运行与两次构建分别一致；SPDX 头 58 个文件、发布工具测试 51 项、源码包与发布清单门禁通过。**模拟器实测（v1.6.9）**：无网络下 ZIP 导入 4 个模型（39,930,618 字节，约 0.36 秒），缓存列表/总数与 `.verified` 哈希正确；离线重启仅命中已导入缓存并完成英文 TTS 文件转写（10.3× real time）；原始文件多选 1 成功/2 失败（损坏文件大小不符、未知名称被拒）；60 MiB 限额下 35.5 MiB 语言包被拒；路径穿越 ZIP 被拒；无 `.importing` 残留。WebView 预检约 0.17 秒通过（可选 `sharedArrayBuffer` 缺失不阻断）；`tools/android_smoke.py --avd` 通过（离线首启提示、跳过引导、诊断搜索提示与刷新按钮、正常退出与无 FATAL 崩溃）。v1.6.8 的日志与退出标记实测、v1.6.5 的脱敏/大字体实测保留在上文与 [TEST-REPORT.md](TEST-REPORT.md)。**v1.6.6 的 WASM 修复、v1.6.8 的日志改动与 v1.6.9 的离线导入/预检尚未在实体真机上复测**，**64 项**真机清单见 [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md)。
+- **WebView 要求**：系统 WebView 需支持 WebAssembly SIMD 与 `DecompressionStream`（Chromium/WebView 91+，建议 110+）；v1.6.9 启动前先探测 WebAssembly（Module/Instance/Memory/validate）、Worker、fetch/Response、Blob、TextDecoder、AudioContext、AudioWorkletNode/addModule、OfflineAudioContext 等必需能力，缺失时给出升级指引；`getUserMedia` 非必需（可回退原生 AudioRecord），SharedArrayBuffer/crossOriginIsolated 非必需（单线程回退）。
+- **离线与模型**：首次使用及新语种可联网下载对应模型，也可通过“导入离线模型”提供本地官方文件（仅接受内置清单中的 41 个名称与对应大小/SHA-256）；38 个语言包合计约 1.26 GiB，全部就绪后可离线使用所有语言。在线下载仍只走 `hf-mirror.com` 与 `huggingface.co` 的固定 revision；均不可达时需自行添加可达镜像并重新发布。
 - **界面语言**：界面仅提供简体中文与 English，其他系统语言统一回退 English；手动切换会重新加载界面与页面并丢失当前未保存的转写，录音、重新转写或下载进行中禁止切换。English 界面下内置的 `PRIVACY_en.md`、`CHANGELOG_en.md`、`CHANGES_en.md` 提供完整英文正文，简体中文界面显示对应中文版；GPL 与上游第三方通知保持英文原文；真机系统语言/区域与各厂商 ROM 行为待验证。
 - **下载与通知的边界**：通知栏的暂停/继续/取消动作作用于**全部活动下载**，不能单独操作某一个任务；暂停期间保持上游连接，如网络中断/超时，继续可能失败并需重新发起（保留 `.part` 尽可能续传）；应用被强停/进程被杀会中断下载；Android 15 `dataSync` 前台服务有累计时长限制；通知权限被拒或系统设置关闭通知后不再显示通知。真实磁盘不足、后台/锁屏下载与拒绝通知权限的完整体验尚待真机确认。
 - **首启失败页**：“重试”会重新加载页面，当前页面尚未保存的转写结果会丢失；该页用于首次准备或模型下载失败阶段。
@@ -135,6 +140,8 @@
 - **长录音崩溃与连续提交（v1.6.2 应用 `overdue` 上限，v1.6.6 修复连续提交；待真机长录音复验）**：真机 1.6.2 诊断包显示，长中文录音可只显示 330 字未提交草稿、`paragraphs=0`、`timelineSegments=0`，日志无报错但 Worker 落后于实时；旧版 1.5.1/1.6.0 的 `RuntimeError: unreachable` / `pool::zeros` `capacity_overflow` / `rust_oom` 属于同一未提交区增长链条。v1.6.2 的 `overdue` 补丁限制了重解码等待（`tools/patches/tinyasr-session-overdue.patch`），但中文长句只有一个词片时 `commit` 仍无法冻结开放区；v1.6.6 追加 `tools/patches/tinyasr-session-commit.patch` 并重编 WASM，使未提交区约 20 秒内强制提交，保留页面出错停录、释放麦克风、保留文字与 Worker 重建。若仍遇到，请用 1.6.6 或更新版本的“下载诊断”导出 ZIP 并附设备型号、Android/WebView 版本、录音时长、是否持续说话及前后台状态；极慢设备仍可能因内存不足中止。
 - **自动检测、脱敏与真机边界（v1.6.5）**：真实 TalkBack 服务走查、真机系统通知设置跳转、第三方接收应用读取分享/诊断 ZIP、真机 200%/小屏/横屏尚未验证（模拟器无 TalkBack/系统设置/接收应用）；真实麦克风的 `first_text` 首字延迟与检测优先的耗时/误判率因模拟器 `-no-audio` 未实测（检测优先由 Chrome 虚拟麦克风 WAV 注入验证，`first_text` 仅验证页面钩子与合成状态）；脱敏为模式匹配的尽力而为，非常规格式的厂商字段或自定义名称可能未被识别，日志细节也会减少；默认导出与引擎错误弹窗“下载诊断包”不脱敏；`events.jsonl` 在 v1.6.8 起合并当前与上一滚动段（更早的旧段在下次滚动时被覆盖）。v1.6.6 连续提交修复仅由桌面 Chrome 虚拟麦克风与回归 E2E 验证，真机长时间连续中文、后台/锁屏与 150% 字体尚待复测。
 - **诊断日志保存与检索边界（v1.6.8）**：日志最多保留当前段 + 上一滚动段（每段约 2 MiB，超过后写新段；更早内容会被覆盖），清空（有确认）会同时删除两段日志与结构化事件；对话框是打开/刷新时的快照，录音等持续写日志时需点“刷新”。`previous exit marker` 只能在 Activity 正常 `onDestroy(isFinishing)` 时写入干净标记；无标记只表示上次进程未正常结束，不能区分强制停止、系统杀进程、原生崩溃或 ANR，原生崩溃仍需 `logcat -b crash`/系统日志。自动化覆盖 JVM 与模拟器实测；真实设备上的日志对话框布局、刷新/清空确认与长时滚动保留仍待真机复验。
+- **离线导入边界（v1.6.9）**：仅接受官方原始 `.gz` 或 ZIP（根或单一顶层目录），不会解压/重打包模型，也不提供“导出离线包”；ZIP 需整包通过名称/路径/重复条目预检。校验与写入在后台线程进行，导入期间其他下载被拒绝、删除/清空缓存被拒绝；已有有效缓存跳过，损坏缓存仅在导入文件完整校验成功后替换。完整语言包较大（30–38 MiB），低端机校验/写入耗时仍待真机量化；ATD 镜像不含系统文件选择器，模拟器验证使用了临时测试选择器，真实设备仍待验证。
+- **启动预检与冒烟边界（v1.6.9）**：预检在加载主页面之前运行（3 秒超时），不会读取音频/转写内容；无法在启动前逐项验证 SIMD 等所有引擎特性，若页面随后仍失败继续使用原有准备失败页/引擎恢复。真实旧 WebView 的负向对话框仅由策略单测覆盖；`android_smoke.py` 首版不覆盖模型下载与转写，且不进入默认六步 CI。
 - **发布制品边界（v1.6.7）**：
 - 其他细节（可复现构建边界、模拟器无音频限制、导出回退、合并字幕偏移、版本与字符上限、第三方分享接收等）见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（“已知限制与验证边界”一节）。
 
@@ -148,7 +155,9 @@ $env:TINYASR_KS_PATH = '<密钥库路径>'
 $env:TINYASR_KS_PASS = '<密钥库口令>'
 $env:TINYASR_KEY_ALIAS = '<密钥别名，默认 tinyasr>'
 
-# 一条命令跑完整发布门禁：页面补丁契约（中文 + English + i18n）→ JVM 224 项 + 模型清单 → Chrome E2E（含英文页与连续中文提交）→ 构建 → 二次构建比对 → APK 校验 → SPDX/源码包/发布清单
+# 一条命令跑完整发布门禁：页面补丁契约（中文 + English + i18n）→ JVM 271 项 + 模型清单 → Chrome E2E（含英文页与连续中文提交）→ 构建 → 二次构建比对 → APK 校验 → SPDX/源码包/发布清单
+# 可选：同时运行模拟器冒烟（需先有 AVD；会自行启动并清理 emulator）
+# powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro -SmokeAvd tinyasr_test
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro
 
 # 或分步执行
@@ -156,12 +165,13 @@ python tools\test_web_patch.py
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-java-tests.ps1
 python tools\e2e_web_test.py
 powershell -NoProfile -ExecutionPolicy Bypass -File build-apk.ps1
-python tools\check_apk.py --apk dist\TinyASR-Android-1.6.8.apk --root . --version-name 1.6.8 --version-code 21
+python tools\check_apk.py --apk dist\TinyASR-Android-1.6.9.apk --root . --version-name 1.6.9 --version-code 22
+python tools\android_smoke.py --apk dist\TinyASR-Android-1.6.9.apk --avd tinyasr_test --sdk "$env:ANDROID_HOME"
 python tools\test_release_artifacts.py
 python tools\release_artifacts.py --root .
 ```
 
-- 产物为 `dist/TinyASR-Android-1.6.8.apk`；`-CheckRepro` 在同机同工具链同签名密钥下验证两次构建 5 个阶段与最终 APK 字节一致（v1.6.8：1,030,871 字节 / `6a6a5ac0…`，36 个 ZIP 条目、7 项权限、20 个 Java 类）。第 6 步同时产出 `dist/TinyASR-Android-1.6.8-source.zip` 与 `dist/TinyASR-Android-1.6.8-release.json`；为避免包内文档自引用，源码包与发布清单自身的哈希只写入发布清单，不写入源码包内文档。
+- 产物为 `dist/TinyASR-Android-1.6.9.apk`；`-CheckRepro` 在同机同工具链同签名密钥下验证两次构建 5 个阶段与最终 APK 字节一致（v1.6.9：1,055,519 字节 / `85b42115…`，37 个 ZIP 条目、7 项权限、23 个 Java 类）。第 6 步同时产出 `dist/TinyASR-Android-1.6.9-source.zip` 与 `dist/TinyASR-Android-1.6.9-release.json`；为避免包内文档自引用，源码包与发布清单自身的哈希只写入发布清单，不写入源码包内文档。
 - `prepare_web_assets.py` 默认从本仓库同级的 `tinyasr/web` 读取上游页面与单线程 WASM（也可用 `--src/--out` 指定）；当前 WASM 由同级 `tinyasr/src/session.rs` 依次应用 `tools/patches/tinyasr-session-overdue.patch`（v1.6.2）与 `tools/patches/tinyasr-session-commit.patch`（v1.6.6）后，用 `web/build.sh` 的单线程命令重编（仅 `tinyasr.wasm` 与 `tinyasr-relaxed.wasm`；`tinyasr-mt*` 未改）。`ci.ps1` 默认从同级 `tinyasr/models` 取模型（`-ModelsDir` 可覆盖；无模型时 `-SkipE2e`），并从同级 `tinyasr` 收集源码包所需的上游源码快照（`-UpstreamDir` 可覆盖；`-SkipReleaseArtifacts` 可跳过第 6 步，需自行保证发布合规检查）。页面补丁规则与契约测试需与上游版本同步维护，详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 - 签名密钥已移出仓库；请把密钥与口令保存在密码管理器或 CI Secret 中。构建脚本会把 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`CHANGES.md`、`PRIVACY.md`、`CHANGELOG.md` 及其英文版 `*_en.md` 同步进 APK 的 `assets/licenses/`。`tools/release_artifacts.py` 会为源码包写入 `SOURCE-README.md` 与 `SOURCE-MANIFEST.sha256`，并核验全部自有源码的 SPDX 头与发布清单。
 
@@ -172,7 +182,7 @@ python tools\release_artifacts.py --root .
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 架构与源码结构、WASM 长录音补丁与重建、引擎出错恢复、诊断包、Web 补丁与英文页面生成、界面语言检测、模型下载与校验、下载通知、安全实现、发布门禁、完整限制与截图说明 |
 | [CHANGELOG.md](CHANGELOG.md) / [CHANGELOG_en.md](CHANGELOG_en.md) | 全部版本更新日志（应用内“功能与更新 → 版本更新信息”按界面语言离线查看对应版本） |
 | [PRIVACY.md](PRIVACY.md) / [PRIVACY_en.md](PRIVACY_en.md) | 隐私政策（本地处理、权限、数据、日志与删除；中英文版本） |
-| [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md) | 真机验证清单（62 项，含 v1.6.1 界面语言 5 项、v1.6.2 长录音/诊断包 5 项、v1.6.3 无障碍/诊断 5 项、v1.6.6/1.6.7 连续提交复验与 v1.6.8 日志保存/检索验证说明，当前均待实体设备执行） |
+| [DEVICE-VALIDATION.md](DEVICE-VALIDATION.md) | 真机验证清单（64 项，含 v1.6.1 界面语言 5 项、v1.6.2 长录音/诊断包 5 项、v1.6.3 无障碍/诊断 5 项、v1.6.6/1.6.7 连续提交复验、v1.6.8 日志保存/检索与 v1.6.9 离线导入/WebView 预检验证说明，当前均待实体设备执行） |
 | [TEST-REPORT.md](TEST-REPORT.md) | 构建、自动化测试、模拟器验证记录与最终校验和（含历史版本） |
 | [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md) | 代码审计与实施状态台账、后续路线 |
 | [CHANGES.md](CHANGES.md) / [CHANGES_en.md](CHANGES_en.md) | 对上游 Web 页面的修改说明（GPLv3 §5(a)；中英文版本） |

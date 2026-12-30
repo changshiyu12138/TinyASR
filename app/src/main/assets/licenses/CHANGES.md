@@ -3,7 +3,7 @@
 依据 GNU GPL v3 §5(a)，本文件记录本应用对上游受 GPL 许可文件的修改。
 
 - 修改者：TinyASR Android 项目（非官方 Android 封装）
-- 修改日期：2026-12-28 ～ 2026-12-29
+- 修改日期：2026-12-28 ～ 2026-12-30
 - 原始文件：`tinyasr/web/index.html`，来自 https://github.com/dkaraush/tinyasr 提交 `39021c5`（main 分支）
 - 原始文件位置：上游仓库 `web/index.html`；本应用修改产物位于 `app/src/main/assets/web/index.html`（简体中文）与 `app/src/main/assets/web/index_en.html`（English）
 - 可复现的修改脚本：`tools/prepare_web_assets.py` 对上游 `web/index.html` 逐项应用补丁、注入附加脚本/CSS 并写出中文产物；再由 `tools/web_i18n_en.json` 的 97 条有序替换把中文产物转换为英文产物（英文页不新增网络/算法逻辑）
@@ -41,6 +41,9 @@
 23. **v1.6.7 发布工程与合规收尾（功能/WASM/模型未改）**：全部项目自有源码（既有 48 个 + 本版新增 2 个 `.java`/`.py`/`.ps1`）加入 `SPDX-License-Identifier: GPL-3.0-or-later` 与版权行，`tools/gen_ui_text.py` 的 `UiText.java` 模板同步输出许可头。新增 `tools/release_artifacts.py`：校验 SPDX 头，生成可复现源码包 `dist/TinyASR-Android-1.6.7-source.zip`（Android 工程 + 已应用 v1.6.2/v1.6.6 补丁的上游引擎源码快照 + `SOURCE-README.md` + `SOURCE-MANIFEST.sha256`；固定时间戳/排序/权限，内部两次生成字节一致）与 `dist/TinyASR-Android-1.6.7-release.json`（APK/源码包/WASM/页面/模型清单/补丁的哈希与版本）。`tools/ci.ps1` 新增第 6 步（发布产物门禁）与 `-UpstreamDir`/`-SkipReleaseArtifacts` 参数；新增 `tools/test_release_artifacts.py` 单元测试（SPDX、源码包内容/排除/确定性/篡改检测、发布清单篡改检测）。版本 1.6.7 / versionCode 20；页面、WASM、模型清单、权限与 Java 行为未改。
 
 24. **v1.6.8 日志保存与检索修复（页面/WASM/模型/权限未改）**：`NativeBridge.log` 将 `page-status` 的页面引擎错误、启动失败与模型下载失败以 `ERROR` 级别写入（页面 `watchText` 本身仍发 INFO，旧日志中的级别不改）；搜索提示改为 `tag:page-status / level:error`。`LogFilter` 新增可复用 `Index`（一次解析、缓存小写文本）；日志对话框改为 150 ms 防抖 + 后台筛选，新增“刷新”按钮，导出/清空后按原筛选词刷新，清空增加二次确认，复制失败有提示与日志，并记录对话框操作摘要（筛选不记原文）。`DiagLog` 单段上限 2 MiB，读取/导出合并当前与滚动日志及事件（仍为 4 条目 ZIP）；`DiagLog.init` 每进程只记一次进程开始，增加上次退出标记（干净 `onDestroy`/缺失）与 `onTrimMemory`/`onLowMemory` 记录，报告增加 `Log retention:` 行。`UiText` 528 条、`LogFilterTest` 31 项（JVM 224）；页面与 WASM 字节不变。
+
+25. **v1.6.9 离线模型导入、WebView 启动预检与冒烟（上游页面/WASM/模型清单/权限未改）**：新增本地只读探针 `app/src/main/assets/web/capability.html`（不修改上游 `index.html`/`index_en.html`，中英文页面字节与 v1.6.8 相同）；新增纯 Java `OfflineImportPolicy`/`WebViewCapabilityPolicy`、Android 侧 `OfflineModelImporter` 与 `tools/android_smoke.py`。`MainActivity` 先探测 WebView 能力再加载主页面，并在“下载与缓存”提供离线模型导入；`WebAssetServer` 增加导入互斥、缓存有效性与清单/验证标记入口，并清理 `.importing` 临时文件；`AndroidManifest.xml` 仅增加 `<queries>` 以发现系统文件选择器。`UiText` 579 条；模型清单、WASM 与 7 项权限未改。
+
 
 ## 本应用新增代码的许可
 

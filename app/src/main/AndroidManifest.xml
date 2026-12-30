@@ -14,6 +14,19 @@
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- v1.6.9: let resolveActivity() see system/third-party document pickers on Android 11+
+         (no permission is added; the user still chooses files through the system picker). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:hardwareAccelerated="true"

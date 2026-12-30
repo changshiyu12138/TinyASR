@@ -1,4 +1,78 @@
-# TinyASR Android 构建与验证记录（当前 v1.6.8）
+# TinyASR Android 构建与验证记录（当前 v1.6.9）
+
+## v1.6.9 验证摘要（2026-12-30｜离线模型导入、WebView 启动预检与模拟器冒烟）
+
+最终 APK：`1,055,519` 字节，SHA-256 `85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd`（versionCode 22，versionName 1.6.9，证书指纹同 1.1.x，可覆盖升级并保留数据）。权限保持 **7 项**；APK **37 条目**（新增 `assets/web/capability.html`）；Java **23 类 / 10,367 行**（`MainActivity` 4,480、`WebAssetServer` 1,161、`OfflineModelImporter` 570、`OfflineImportPolicy` 155、`WebViewCapabilityPolicy` 88）；模型清单、两个 WASM、中英文页面与 v1.6.8 相同；`UiText` 映射 579 条（571 中文文案 + 8 标点）。`dist/TinyASR-Android-1.6.8.apk` 归档到 `dist/old/`（1.6.9 源码包/发布清单由第 6 步生成，大小与 SHA-256 记录在发布清单中，避免自引用）。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro -SmokeAvd tinyasr_test`（环境变量提供签名密钥；默认六步 CI 不变，`-SmokeAvd` 为可选模拟器冒烟）→ **退出码 0**，关键输出（时间/字数类数值随运行略有波动）：
+
+```
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=50 failed=0
+LogFilterTest: passed=31 failed=0
+OfflineImportPolicyTest: passed=36 failed=0
+WebViewCapabilityPolicyTest: passed=11 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+SMOKE_OK package=com.tinyasr.mobile serial=emulator-5554 ui_actions=4
+RELEASE_ARTIFACT_TESTS_OK passed=51
+SPDX_OK files=58 license=GPL-3.0-or-later
+SOURCE_PACKAGE_OK file=dist/TinyASR-Android-1.6.9-source.zip ... entries=165
+RELEASE_MANIFEST_OK file=dist/TinyASR-Android-1.6.9-release.json ...
+  build\app-unsigned.apk: identical
+  build\app-with-dex.apk: identical
+  build\app-aligned.apk: identical
+  build\dex\classes.dex: identical
+  dist\TinyASR-Android-1.6.9.apk: identical
+REPRODUCIBLE_OK
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.9.apk size=1055519 sha256=85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd entries=37
+CI_OK version=1.6.9 (22) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.9.apk size=1055519 sha256=85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd e2e=ok repro=identical release=ok
+```
+
+- **发布门禁共 6 步**（1 页面契约、2 JVM+清单、3 Chrome E2E、4 签名构建/可选二次复现、5 APK 校验、6 发布产物）+ 可选 `-SmokeAvd` 模拟器冒烟（位于 APK 校验后、第 6 步前；不改变 `CI_OK` 字段）。
+- **JVM：271 项**（224→271，新增 47）：重采样 9 / 续传 23 / 配额 8 / 命名 30 / 字幕 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 31 / `UiTextTest` 33 / **`OfflineImportPolicyTest` 36** / **`WebViewCapabilityPolicyTest` 11**；`MANIFEST_CHECK_OK`（41 文件，revision `fd84d0d9…f056`）。
+- **页面/i18n 契约**：中文页 108,508 字节 / `d244edd6…`（62 必需 + 11 禁止），英文页 108,188 字节 / `f8630f88…`（23 必需、无 CJK），页面与 97 条 web 替换未改；原生映射 528→**579 条**（571 中文 + 8 标点），新增离线导入、WebView 预检文案，移除未使用的选择器错误键；`UiText.java` 重建为 636 行。
+- **SPDX 与发布工具**：**58 个**自有 `.java`/`.py`/`.ps1` 文件全部通过（新增 3 个 Java 类、4 个测试/桥接 Java、1 个 Python 工具）；发布工具单测 **51 项**通过（工具未改）。`check_apk.py` 增加 3 个必需类与 `capability.html` 字节一致性校验。
+- **源码包**：**165 条目**（Android 工程 + 已应用 v1.6.2/v1.6.6 补丁的上游源码快照 + `SOURCE-README.md` + `SOURCE-MANIFEST.sha256`）；两次内部生成字节一致；固定时间戳/排序/权限；`SOURCE-MANIFEST.sha256` 校验全部 164 个其他条目；发布清单写入后重新读取校验通过。
+- **E2E**：`E2E_OK`；4 个虚拟麦克风实时用例（3 个语言检测 + 1 个连续中文提交）与文件/页面/恢复/上下文等既有用例全部通过。
+- **APK**：37 条目、7 项权限、23 个 Java 类、v2+v3 签名；`APK_CHECK_OK`；两次构建 5 个阶段全部 identical。大小由 1,030,871 增至 1,055,519 字节（+24,648），来源为离线导入/预检代码、`UiText`、`capability.html` 与随包文档/版本信息；页面、WASM、模型清单与权限未变。
+
+### B. 实现摘要
+
+- **离线模型导入（F-11）**：`MainActivity` 在“下载与缓存”增加“导入离线模型”按钮，使用系统 `ACTION_OPEN_DOCUMENT` 多选（`CATEGORY_OPENABLE`、`EXTRA_ALLOW_MULTIPLE`、`*/*`、读权限；无系统 OPEN_DOCUMENT 时回退 `ACTION_GET_CONTENT`，仍无则提示）。`OfflineModelImporter` 支持原始官方 `.gz` 多选或 ZIP（根目录/单一顶层目录），ZIP 先暂存至 `cacheDir/offline_import`，由 `ZipFile` 枚举并交给 `OfflineImportPolicy` 预检（允许名、路径穿越/绝对/多级/重复/未知条目、元数据忽略、顶层目录一致性、大小/配额/空间计算）；通过后对每个模型按 `model-manifest.json` 流式计数与 SHA-256 写入 `filesDir/models/<name>.importing`，精确大小与哈希匹配后原子改名并调用 `WebAssetServer.markModelVerified()` 写 `.verified`；失败/取消删除临时文件，`cleanupStaleParts()` 同时清理遗留 `.importing`。已有有效缓存跳过，损坏缓存仅在成功校验后替换。
+- **缓存互斥与 UI**：`WebAssetServer.beginImport()` 在同一 `stateLock` 下要求无活动下载、无清理、无并发导入；导入期间 `serveModel()` 返回可重试 503，`deleteCached()`/`clearCache()` 拒绝；`endImport()` 恢复。导入前按 `fitsQuota()`（当前缓存+新增 ≤ 限额）与 `fitsFreeSpace()`（可用 ≥ 新增 + 16 MiB）拒绝超限；ZIP 暂存上限为清单总字节 + 64 MiB。进度对话框显示当前模型/序号并可取消，结束后显示成功/已存在/失败明细与原因；日志只记录模型名/结果/字节/耗时，不记录 URI/本地路径。
+- **WebView 启动前能力预检（S-06）**：`MainActivity.onCreate()` 改为先装载 `WebAssetServer.CAPABILITY_URL` 的本地只读 `assets/web/capability.html`（3 秒超时），原生先查 `WebView.getCurrentWebViewPackage()`；探针脚本检测 16 个必需能力（WebAssembly Module/Instance/Memory/validate、Worker、fetch/Response、Promise、Blob、URL.createObjectURL、TextDecoder、AudioContext、AudioWorkletNode/addModule、OfflineAudioContext）与 2 个可选能力（`navigator.mediaDevices.getUserMedia`、`SharedArrayBuffer`+`crossOriginIsolated`）。`parseCapabilityProbe()` 解析 `evaluateJavascript` 的双层 JSON 编码，`WebViewCapabilityPolicy` 对提供方缺失/超时/探测失败/缺必需能力 fail-closed；探针加载期间 `trustedPage=false`，`onPageFinished` 对探针路径提前返回，不触发分享导入/引导/页面就绪；通过后只加载一次主页面，失败显示不可取消对话框（缺失能力、提供方/版本、重试/打开 WebView 设置/退出应用），从设置返回 `onResume` 自动重探。
+- **清单与权限**：`AndroidManifest.xml` 只增加 `<queries>`（`OPEN_DOCUMENT`/`GET_CONTENT` + `*/*`）让 Android 11+ `resolveActivity()` 能看到系统选择器；权限仍为 7 项。**模拟器冒烟（E-01 部分）**：新增 `tools/android_smoke.py`，支持 `--avd` 自启无窗口模拟器/`--serial` 复用设备/`--sdk`/`--adb`/`--emulator`/`--keep-emulator`；流程为安装→`pm clear`→冷启动→等待预检通过与主页面完成日志→解析 `uiautomator dump` 关闭可取消的离线准备失败提示与首启引导（兼容中英文）→打开菜单/诊断对话框，校验搜索提示与 Refresh →关闭并 Back 退出→校验 `onDestroy(finishing=true)`/clean 退出标记且无 `FATAL EXCEPTION`。`tools/ci.ps1` 增加可选 `-SmokeAvd`，默认六步不变。首版不覆盖下载/转写。
+
+### C. 模拟器实测（Android 15 / API 35 ATD，WebView 124.0.6367.219，1080×1920，无网络）
+
+使用 v1.6.9 代码的定稿构建（与最终 CI 构建的 Java/资产/资源一致）；模拟器因网络不可达无模型缓存，以下在最终 CI 前分步执行并保留证据到本节（最终 CI 的 `-SmokeAvd` 另行复验最终 APK 的启动/预检/诊断/退出）。**ATD 镜像不含 DocumentsUI/系统文件选择器**，导入链路使用仅在本机临时编译、安装、测试后卸载的测试选择器/ContentProvider（不属于项目，不随 APK 发布）；真实系统选择器留待真机 D-O1。
+
+1. **启动前预检（正向）**：`MainActivity` 冷启动日志：`capability preflight started; provider=com.android.webview 124.0.6367.219` → `onPageFinished .../web/capability.html` → `capability preflight passed; optionalMissing=[sharedArrayBuffer]` → `onPageFinished .../web/index.html`；约 0.17 秒（受日志时间戳精度影响）。`sharedArrayBuffer/SharedArrayBuffer` 因未跨源隔离为可选缺失，未阻断；主页面未提前触发业务。
+2. **ZIP 离线导入**：通过“模型缓存 → Import offline models”选入含 `silero_vad.onnx.gz`、`tinylid.bin.gz`、`tinypar.tpar.gz`、`en-ru-uk.tzf.gz` 的单顶层目录 ZIP（39,911,420 字节）；日志 `offline import started; selected=1` → 4 次 `offline model imported` → `offline import finished; ok=4, skipped=0, failed=0, bytes=39930618, ms=362`；摘要 “Imported: 4, already cached: 0, failed: 0”；缓存对话框显示 38.08 MiB、限额 300 MiB，列出已导入条目。
+3. **离线重启与转写**：强停后无网络重启，预检通过，日志 `cache hit`（tinylid/silero/tinypar/en-ru-uk），页面 `Ready`；通过 `ACTION_SEND` 发送 `tl_en.wav`（测试 ContentProvider 临时授权），日志 `shared file copied: tl_en.wav (253486 bytes)` → `Detected English (72%)` → `cache hit: en-ru-uk.tzf.gz` → `Done (English): about 10.3× faster than real time`，全程未发起模型下载。
+4. **原始文件多选与校验**：向测试选择器提供真实 `ja.tzf.gz`（38,764,152 字节，与清单匹配）、损坏的 `ko.tzf.gz`（87 字节）与未知名 `notamodel.gz`；选“all .gz”返回 3 个 URI；结果 `ok=1, skipped=0, failed=2, bytes=38764152`，摘要显示 `notamodel.gz: The file name is not in the allowed model manifest`、`ko.tzf.gz: File size does not match the manifest`、`ja.tzf.gz` 成功；缓存列出 `ja.tzf.gz`，导入前有效缓存保持不变。
+5. **缓存限额与路径穿越**：将限额设为 60 MiB（当前 38.08 MiB）后选择真实 `zh.tzf.gz`（35.5 MiB）原始文件：`offline import refused by cache quota; current=39930618, incoming=37248428, quotaMb=60`，结果 `Imported: 0, ...`，无写入；选择含 `../zh.tzf.gz` 的 ZIP：`ZipException: Invalid zip entry path: ../zh.tzf.gz` → 失败。该次测试的构建早于最终提示映射，UI 显示通用 `Could not read the offline bundle`；ZIP 在所有构建均被拒绝且未写入，最终代码已将 `Invalid zip entry path` 映射为“离线包包含不安全的路径”，该最终文案未在模拟器复测。
+导入后的缓存目录检查（含步骤 4 的 `ja.tzf.gz`）：`/data/data/com.tinyasr.mobile/files/models/` 有 5 个模型（`silero_vad.onnx.gz`、`tinylid.bin.gz`、`tinypar.tpar.gz`、`en-ru-uk.tzf.gz`、`ja.tzf.gz`）及对应 `.verified`，各 `.verified` 哈希与内置清单一致；无 `.importing`/`.part` 残留。
+6. **冒烟脚本**：`python tools/android_smoke.py --apk dist/TinyASR-Android-1.6.9.apk --serial emulator-5554`（v1.6.9 代码测试构建，未 --avd 自动清理；等价于 `--avd tinyasr_test` 复用已启动模拟器）与 `--avd tinyasr_test --sdk D:\tools\android-sdk` 均输出 `SMOKE_OK package=com.tinyasr.mobile ... ui_actions=4`，包含自动启动/清理模拟器、离线准备提示关闭、跳过引导、诊断搜索提示/刷新按钮校验、Back 退出后 `MainActivity.onDestroy(finishing=true)`/`clean exit marker saved` 与无 FATAL；`--avd` 会自行清理启动的模拟器；如主机为 Windows，模拟器的 `-kill -sleep 20` 辅助进程/日志句柄可能短暂残留，属已知平台行为。
+
+### D. 限制
+
+- **无实体真机**：64 项真机清单仍待执行，包含 v1.6.9 新增 D-O1～D-O4（真实系统文件选择器/来源、拒绝、空间/限额/下载互斥/取消、跨重启）与 D-W1～D-W3（旧/缺失 WebView 负向对话框、从设置返回重试）；真实大字体下“导入离线模型”按钮/摘要布局未验证。
+- **模拟器测试选择器**：ATD 无 DocumentsUI；临时测试选择器用于验证 SAF 调用、provider URI 读取、多选与内容校验路径，不代表各厂商文件选择器行为。
+- **未在模拟器执行的分支**：导入中取消（大文件导入在约 0.36–0.5 秒内完成，无法手工点中取消）、空间不足拒绝（策略由 JVM 测试覆盖）、下载进行中拒绝（无网络/无活动下载，由 `beginImport` 互斥代码路径保证，真机 D-O3 待测）；坏缓存的成功替换未单独构造；最终文案“离线包包含不安全的路径”仅代码检查（ZIP 已在旧构建被拒绝）。
+- **WebView 负向 UI**：本环境只有 WebView 124，无法安装旧/缺失 WebView；提供方缺失、超时、探测错误、缺必需能力、可选缺失的判定由 11 项 JVM 测试覆盖，阻断对话框正/负向 UI 未在设备上实际走查；预检只检查高层 JS 能力，不检查 SIMD 等全部引擎特性，若页面随后失败仍走原有失败页/恢复。
+- **冒烟范围**：`android_smoke.py` 首版不下载模型、不转写、不覆盖离线导入/分享导入；需要 AVD、emulator、adb 与硬件加速，默认未纳入六步 CI。`--avd` 在成功/失败退出后可能短暂残留模拟器 kill helper 及其日志句柄，脚本已尝试清理；不视为功能失败。
+- **发布状态**：最终 CI 以 `TEST-REPORT.md` §A/§7 和 `dist/TinyASR-Android-1.6.9-release.json` 为准；源码包/发布清单的自身哈希不写入本文档。
 
 ## v1.6.8 验证摘要（2026-12-30｜日志保存与检索优化）
 
@@ -1299,30 +1373,32 @@ E2E_OK
 
 - v1.6.3：ATD 无 TalkBack 服务与系统 Settings 应用，真实 TalkBack、通知设置跳转未在模拟器验证；无 ZIP 接收应用，分享授权读取未验证；英文完整文档（PRIVACY/CHANGELOG/CHANGES 正文）仍为中文，结构化 JSON lines 日志未实现。
 
-## 7. 最终校验和（当前 v1.6.8 交付）
+## 7. 最终校验和（当前 v1.6.9 交付）
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `dist/TinyASR-Android-1.6.8.apk` | 1,030,871 字节 | `6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290` |
-| `dist/TinyASR-Android-1.6.8-source.zip` | 156 条目（Android 工程 + 上游源码快照 + README + 清单） | 大小/SHA-256 记录在 `dist/TinyASR-Android-1.6.8-release.json`（不写入包内文档，避免自引用） |
-| `dist/TinyASR-Android-1.6.8-release.json` | 发布清单 JSON | 记录 APK、源码包、WASM、页面、模型清单、补丁的 SHA-256 与版本；写入后重新计算校验 |
-| `assets/licenses/CHANGELOG.md`（包内） | 含 1.6.8 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：**1.6.8**（versionCode 21）”） |
-| `assets/licenses/CHANGELOG_en.md`（包内） | 含 1.6.8 条目 | 与仓库 `CHANGELOG_en.md` 同步（“Current version: **1.6.8** (versionCode 21)”），无 CJK |
+| `dist/TinyASR-Android-1.6.9.apk` | 1,055,519 字节 | `85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd` |
+| `dist/TinyASR-Android-1.6.9-source.zip` | 165 条目（Android 工程 + 上游源码快照 + README + 清单） | 大小/SHA-256 记录在 `dist/TinyASR-Android-1.6.9-release.json`（不写入包内文档，避免自引用） |
+| `dist/TinyASR-Android-1.6.9-release.json` | 发布清单 JSON | 记录 APK、源码包、WASM、页面、模型清单、补丁的 SHA-256 与版本；写入后重新计算校验 |
+| `assets/licenses/CHANGELOG.md`（包内） | 含 1.6.9 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：**1.6.9**（versionCode 22）”） |
+| `assets/licenses/CHANGELOG_en.md`（包内） | 含 1.6.9 条目 | 与仓库 `CHANGELOG_en.md` 同步（“Current version: **1.6.9** (versionCode 22)”），无 CJK |
 | `assets/licenses/PRIVACY.md`、`CHANGES.md` 及 `PRIVACY_en.md`、`CHANGES_en.md`、`THIRD_PARTY_NOTICES.md`、`tinyasr-LICENSE.txt` | — | 与仓库对应文件逐字节同步（`APK_CHECK_OK` 校验；三份英文文档无 CJK） |
-| `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056`（v1.6.8 未改） |
-| `app/src/main/assets/web/index.html` | 108,508 字节 | 与包内一致；`d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2`（v1.6.5：检测优先；v1.6.8 未改） |
-| `app/src/main/assets/web/index_en.html` | 108,188 字节 | 与包内一致；`f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a`（v1.6.5：检测优先；v1.6.6–v1.6.8 未改） |
-| `app/src/main/assets/web/tinyasr.wasm` | 888,328 字节 | `6963555c6aaf2720409b1b76457e1f27f4788b3d2ac61b2b00aa480ce1a7cb7f`（v1.6.6 重编：overdue + commit 修复；v1.6.8 未改） |
-| `app/src/main/assets/web/tinyasr-relaxed.wasm` | 884,414 字节 | `68450da63ff7145c1c41ec8846118ff53c1c1f94dc9559bf3693739e048e1650`（v1.6.6 重编；v1.6.8 未改） |
-| 引擎源码补丁 | — | `tools/patches/tinyasr-session-overdue.patch`（v1.6.2）+ `tools/patches/tinyasr-session-commit.patch`（v1.6.6）；v1.6.8 未改 |
-| 原生界面语言映射 | 528 条（520 中文文案 + 8 标点辅助） | `tools/ui_i18n_en.json` → `tools/gen_ui_text.py` → `UiText.java`（585 行，含 2 行 SPDX 头）；`test_web_patch.py` 全量校验（v1.6.8 新增/移除键见 §B） |
-| 页面 i18n 替换 | 97 条 | `tools/web_i18n_en.json`；中文页 108,508 字节 / 英文页 108,188 字节（均无 CJK；v1.6.8 未改） |
-| 逻辑类（v1.6.8） | `MainActivity.java` 4,100 行；`DiagLog.java` 646 行；`LogFilter.java` 174 行；`UiText.java` 585 行（均含 2 行许可头） | Java 合计 20 类 / 9,043 行；`DiagnosticRedactor.java` 61 行未改，`DiagnosticPackTest` 50 项；`LogFilterTest` 31 项 |
-| 结构化事件日志 | `events.jsonl` + `events.old.jsonl` + 四条目诊断包 | 自 v1.6.4；v1.6.8 查看/导出合并当前与旧事件文件，清空同时删除两段；报告新增 `Log retention:`；脱敏逻辑保持 |
-| 截图 | 13 张 PNG（v1.6.8 未新增） | 均 1080×1920，最终 APK 或历史版本采集；v1.6.8 诊断对话框新增“刷新”按钮与搜索提示改动，`12-diagnostics-zh.png`/`13-diagnostics-en.png` 为 v1.6.3 历史截图，布局以实机为准 |
-| 测试 | **224 项** JVM 断言 + E2E（含 4 个虚拟麦克风实时用例）+ 发布工具测试 51 项 | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 31 / `UiTextTest` 33 + `MANIFEST_CHECK_OK` + `E2E_OK` + `RELEASE_ARTIFACT_TESTS_OK passed=51` + `SPDX_OK files=50` |
-| 发布门禁 | `tools/ci.ps1 -CheckRepro`（6 步） | `CI_OK ... release=ok`：`PATCH_TEST_OK`（中文 62 必需 + 11 禁止、英文 23 必需 + 无 CJK、i18n 528/520 检查）+ JVM 224 项 + `E2E_OK` + 两次构建 5 阶段 identical（`REPRODUCIBLE_OK`）+ `APK_CHECK_OK`（7 权限、20 类、36 条目、中英文页面与许可文档）+ `SPDX_OK`/`SOURCE_PACKAGE_OK`/`RELEASE_MANIFEST_OK` |
+| `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056`（v1.6.9 未改） |
+| `app/src/main/assets/web/index.html` | 108,508 字节 | 与包内一致；`d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2`（v1.6.5：检测优先；v1.6.6–v1.6.9 未改） |
+| `app/src/main/assets/web/index_en.html` | 108,188 字节 | 与包内一致；`f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a`（v1.6.5：检测优先；v1.6.6–v1.6.9 未改） |
+| `app/src/main/assets/web/tinyasr.wasm` | 888,328 字节 | `6963555c6aaf2720409b1b76457e1f27f4788b3d2ac61b2b00aa480ce1a7cb7f`（v1.6.6 重编：overdue + commit 修复；v1.6.9 未改） |
+| `app/src/main/assets/web/tinyasr-relaxed.wasm` | 884,414 字节 | `68450da63ff7145c1c41ec8846118ff53c1c1f94dc9559bf3693739e048e1650`（v1.6.6 重编；v1.6.9 未改） |
+| `app/src/main/assets/web/capability.html`（包内） | 2,023 字节 | 与仓库逐字节一致；`cd008191d2c890d8ddec833e3ed19f678cab7e12d576f9ab5560bb75957a9bec`（v1.6.9 新增本地只读能力探针） |
+| 引擎源码补丁 | — | `tools/patches/tinyasr-session-overdue.patch`（v1.6.2）+ `tools/patches/tinyasr-session-commit.patch`（v1.6.6）；v1.6.9 未改 |
+| 原生界面语言映射 | 579 条（571 中文文案 + 8 标点辅助） | `tools/ui_i18n_en.json` → `tools/gen_ui_text.py` → `UiText.java`（636 行，含 2 行 SPDX 头）；`test_web_patch.py` 全量校验（v1.6.9 新增离线导入/预检文案） |
+| 页面 i18n 替换 | 97 条 | `tools/web_i18n_en.json`；中文页 108,508 字节 / 英文页 108,188 字节（均无 CJK；v1.6.9 未改） |
+| 逻辑类（v1.6.9） | `MainActivity.java` 4,480 行；`WebAssetServer.java` 1,161 行；`OfflineModelImporter.java` 570 行；`OfflineImportPolicy.java` 155 行；`WebViewCapabilityPolicy.java` 88 行；`DiagLog.java` 646 行；`LogFilter.java` 174 行；`UiText.java` 636 行（均含 SPDX 头） | Java 合计 23 类 / 10,367 行；`DiagnosticRedactor.java` 61 行未改；`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11 |
+| 结构化事件日志 | `events.jsonl` + `events.old.jsonl` + 四条目诊断包 | 自 v1.6.4；v1.6.8 合并当前/旧事件；v1.6.9 未改；脱敏逻辑保持 |
+| 截图 | 13 张 PNG（v1.6.9 未新增） | 均 1080×1920，最终 APK 或历史版本采集；v1.6.9“下载与缓存”新增“导入离线模型”按钮、启动前有网络无关的能力预检，历史截图 03–06/12–13 的控件布局以实机为准 |
+| 测试 | **271 项** JVM 断言 + E2E（含 4 个虚拟麦克风实时用例）+ 发布工具测试 51 项 + 可选冒烟 `SMOKE_OK` | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 31 / `UiTextTest` 33 / `OfflineImportPolicyTest` 36 / `WebViewCapabilityPolicyTest` 11 + `MANIFEST_CHECK_OK` + `E2E_OK` + `SMOKE_OK` + `RELEASE_ARTIFACT_TESTS_OK passed=51` + `SPDX_OK files=58` |
+| 发布门禁 | `tools/ci.ps1 -CheckRepro`（默认 6 步；可选 `-SmokeAvd`） | `CI_OK ... release=ok`：`PATCH_TEST_OK`（中文 62 必需 + 11 禁止、英文 23 必需 + 无 CJK、i18n 579 检查）+ JVM 271 项 + `E2E_OK` + `SMOKE_OK` + 两次构建 5 阶段 identical（`REPRODUCIBLE_OK`）+ `APK_CHECK_OK`（7 权限、23 类、37 条目、中英文页面/探针页与许可文档）+ `SPDX_OK files=58`/`SOURCE_PACKAGE_OK entries=165`/`RELEASE_MANIFEST_OK` |
 | 签名证书（SHA-256） | — | `b2f7280033e7a71af466f9129d1d3188e5d1d2434ffaf0508fcaec12994f65c7`（同 1.1.x 起） |
+| 归档：`dist/old/TinyASR-Android-1.6.8.apk` | 1,030,871 字节 | `6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290`（v1.6.8 原始交付） |
 | 归档：`dist/old/TinyASR-Android-1.6.7.apk` | 1,022,679 字节 | `9bc4182d598b74cc62944f6a11e44a264987c60a53a98c62b0da6a2ef7739ae1`（v1.6.7 原始交付） |
 | 归档：`dist/old/TinyASR-Android-1.6.6.apk` | 1,018,583 字节 | `6fe3d1fae6b6a21903eb7f06b5831d5143de1b743555cf233d7e7f0393885354`（v1.6.6 原始交付） |
 | 归档：`dist/old/TinyASR-Android-1.6.5.apk` | 1,018,583 字节 | `9162ad5ecbbe5b4389fd2190a6e89e00392633c7ee10332752fb1ffb6107ed9f`（v1.6.5 原始交付） |
@@ -1337,4 +1413,4 @@ E2E_OK
 | 归档：`dist/old/TinyASR-Android-1.4.2.apk` | 846,254 字节 | `a33a99b6390b829f2b059af62df1478e9b589b53fbfd44b9efe2805b5f2459ec`（同源 1.4.2 可复现重建） |
 | 归档：`dist/old/TinyASR-Android-1.4.1.apk` | 838,062 字节 | `345ff09b71c5620cefe2b21af80f663fd6b7a94b737bc8d3fd5a0d5a5efccd98` |
 
-历史版本校验和与验证记录见上文 §v1.6.7、§v1.6.6、§v1.6.5、§v1.6.4、§v1.6.3、§v1.6.2、§v1.6.1、§v1.6.0、§v1.5.1、§v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.6.7）归档在 `dist/old/`。
+历史版本校验和与验证记录见上文 §v1.6.8、§v1.6.7、§v1.6.6、§v1.6.5、§v1.6.4、§v1.6.3、§v1.6.2、§v1.6.1、§v1.6.0、§v1.5.1、§v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.6.8）归档在 `dist/old/`。

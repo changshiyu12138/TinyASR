@@ -81,7 +81,10 @@ final class WebAssetServer {
             + "base-uri 'none'; form-action 'none'";
 
     private static final Set<String> WEB_ASSETS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "index.html", "index_en.html", "tinyasr.wasm", "tinyasr-relaxed.wasm")));
+            "index.html", "index_en.html", "capability.html", "tinyasr.wasm", "tinyasr-relaxed.wasm")));
+
+    /** v1.6.9: pre-start capability probe page (local asset only, never grants bridge trust). */
+    static final String CAPABILITY_URL = "https://" + HOST + "/web/capability.html";
 
     private final Context appContext;
     private final File modelsDir;
@@ -97,11 +100,13 @@ final class WebAssetServer {
     private final Set<String> verifiedInMemory = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Map<String, DlState> states = new java.util.concurrent.ConcurrentHashMap<>();
     private boolean clearing = false;
+    /** v1.6.9: serializes offline imports with downloads/deletes/clears. */
+    private boolean importing = false;
     private volatile String sharedMime = "application/octet-stream";
     /** Latest server instance, used by the download foreground service to poll/act on active downloads. */
     private static volatile WebAssetServer current;
 
-    private static final class ModelMeta {
+    static final class ModelMeta {
         final long size;
         final String sha256;
         ModelMeta(long size, String sha256) {
@@ -200,14 +205,76 @@ final class WebAssetServer {
         File[] files = modelsDir.listFiles();
         if (files == null) return;
         for (File f : files) {
-            if (f.isFile() && f.getName().endsWith(".part")) {
-                if (f.delete()) DiagLog.i("model", "removed stale partial download: " + f.getName());
+            if (f.isFile() && (f.getName().endsWith(".part") || f.getName().endsWith(".importing"))) {
+                if (f.delete()) DiagLog.i("model", "removed stale partial download/import temp: " + f.getName());
             }
         }
     }
 
     File getModelsDir() {
         return modelsDir;
+    }
+
+    /** v1.6.9: manifest entry for an allow-listed model name, or null. */
+    ModelMeta metaFor(String name) {
+        return manifest.get(name);
+    }
+
+    /** v1.6.9: immutable allow-list used by offline import validation. */
+    Set<String> allowedModelNames() {
+        return allowedModels;
+    }
+
+    long totalManifestBytes() {
+        long total = 0;
+        for (ModelMeta m : manifest.values()) total += m.size;
+        return total;
+    }
+
+    /** v1.6.9: true only when an existing cache entry passes the manifest verification. */
+    boolean isCachedModelValid(String name) {
+        ModelMeta meta = manifest.get(name);
+        if (meta == null) return false;
+        File dest = new File(modelsDir, name);
+        return dest.isFile() && verifyCached(dest, name, meta);
+    }
+
+    /** v1.6.9: mark a fully verified imported/cached file without exposing the marker format. */
+    void markModelVerified(String name, String digest) {
+        writeVerifiedMarker(name, digest);
+    }
+
+    static final int IMPORT_OK = 0;
+    static final int IMPORT_BUSY_DOWNLOAD = 1;
+    static final int IMPORT_BUSY_IMPORT = 2;
+    static final int IMPORT_BUSY_CLEARING = 3;
+
+    /**
+     * v1.6.9: reserve exclusive access for one offline-import batch. While active, new model
+     * downloads are rejected (the page sees a retryable 503) and delete/clear operations refuse
+     * to remove files; existing active downloads block the start instead.
+     */
+    int beginImport() {
+        synchronized (stateLock) {
+            if (importing) return IMPORT_BUSY_IMPORT;
+            if (clearing) return IMPORT_BUSY_CLEARING;
+            if (!activeDownloads.isEmpty()) return IMPORT_BUSY_DOWNLOAD;
+            importing = true;
+            return IMPORT_OK;
+        }
+    }
+
+    void endImport() {
+        synchronized (stateLock) {
+            importing = false;
+            stateLock.notifyAll();
+        }
+    }
+
+    boolean isImporting() {
+        synchronized (stateLock) {
+            return importing;
+        }
     }
 
     /** MIME type for the currently shared audio/video file served at /shared/import (for ACTION_SEND import). */
@@ -307,6 +374,9 @@ final class WebAssetServer {
         final DownloadHandle handle;
         synchronized (stateLock) {
             while (true) {
+                if (importing) {
+                    return textResponse(503, "Service Unavailable", t("正在导入离线模型，请稍后重试"));
+                }
                 if (clearing) {
                     return textResponse(503, "Service Unavailable", t("模型缓存正在清理，请稍后重试"));
                 }
@@ -879,6 +949,12 @@ final class WebAssetServer {
     /** Deletes one cached model (and its sidecars). Returns bytes freed. */
     long deleteCached(String name) {
         if (!allowedModels.contains(name)) return 0;
+        synchronized (stateLock) {
+            if (importing) {
+                DiagLog.w("model", "refusing to delete " + name + " while an offline import is active");
+                return 0;
+            }
+        }
         if (isDownloading(name)) {
             DiagLog.w("model", "refusing to delete " + name + " while it is downloading");
             return 0;
@@ -990,6 +1066,10 @@ final class WebAssetServer {
     long clearCache() {
         final long waitDeadline = SystemClock.uptimeMillis() + 6000;
         synchronized (stateLock) {
+            if (importing) {
+                DiagLog.w("model", "refusing to clear cache while an offline import is active");
+                return 0;
+            }
             clearing = true;
             for (DownloadHandle h : new java.util.ArrayList<>(activeDownloads.values())) {
                 h.cancel();

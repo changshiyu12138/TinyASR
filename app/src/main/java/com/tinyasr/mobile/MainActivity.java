@@ -76,6 +76,7 @@ import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -89,8 +90,10 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
@@ -113,6 +116,8 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 1001;
     private static final int REQ_FILE = 1002;
     private static final int REQ_NOTIFICATION = 1003;
+    private static final int REQ_IMPORT_MODELS = 1004;
+    private static final long CAPABILITY_PROBE_TIMEOUT_MS = 3000L;
 
     private WebView webView;
     private ProgressBar loadingBar;
@@ -123,6 +128,14 @@ public class MainActivity extends Activity {
     private AlertDialog prepFailureDialog;
     private String lastPrepFailureKey = "";
     private long lastPrepFailureAt = 0L;
+    // v1.6.9: offline model import + WebView capability preflight state.
+    private AlertDialog offlineImportDialog;
+    private volatile OfflineModelImporter offlineImporter;
+    private AlertDialog capabilityDialog;
+    private boolean preflightInProgress = false;
+    private boolean preflightPassed = false;
+    private int preflightGeneration = 0;
+    private Runnable preflightTimeout;
     private NativeMic nativeMic;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
@@ -339,8 +352,8 @@ public class MainActivity extends Activity {
         btnLogs.setOnClickListener(v -> showMenuDialog());
 
         loadSettings();
-        DiagLog.i("app", "MainActivity.onCreate done; loading " + WebAssetServer.START_URL);
-        webView.loadUrl(WebAssetServer.START_URL);
+        DiagLog.i("app", "MainActivity.onCreate done; starting WebView capability preflight");
+        startCapabilityPreflight();
         handleShareIntent(getIntent());
     }
 
@@ -723,6 +736,14 @@ public class MainActivity extends Activity {
         @Override
         public void onPageFinished(WebView view, String url) {
             DiagLog.i("page", "onPageFinished " + url);
+            if (WebAssetServer.CAPABILITY_URL.equals(url)) {
+                runCapabilityProbe(preflightGeneration);
+                return;
+            }
+            if (!preflightPassed) {
+                DiagLog.w("page", "ignoring main page finish before capability preflight passed");
+                return;
+            }
             loadingBar.setVisibility(View.GONE);
             pageFinished = true;
             maybeImportShared();
@@ -735,6 +756,11 @@ public class MainActivity extends Activity {
             DiagLog.e("page", "onReceivedError main=" + main + " code=" + error.getErrorCode()
                     + " desc=" + error.getDescription() + " url=" + (request == null ? "?" : request.getUrl()));
             if (main) {
+                if (request != null && WebAssetServer.CAPABILITY_URL.equals(request.getUrl().toString())) {
+                    handleCapabilityResult(preflightGeneration,
+                            WebViewCapabilityPolicy.evaluate(WebViewCapabilityPolicy.NATIVE_PROBE_ERROR, null));
+                    return;
+                }
                 loadingBar.setVisibility(View.GONE);
                 toast(t("页面加载失败，请重新打开应用"));
             }
@@ -945,6 +971,28 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_IMPORT_MODELS) {
+            if (resultCode != RESULT_OK || data == null) {
+                DiagLog.i("import", "offline model picker cancelled");
+                return;
+            }
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri uri = clip.getItemAt(i) == null ? null : clip.getItemAt(i).getUri();
+                    if (uri != null) uris.add(uri);
+                }
+            }
+            if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
+            DiagLog.i("import", "offline model picker returned; files=" + uris.size());
+            if (uris.isEmpty()) {
+                toast(t("未选择离线模型文件"));
+                return;
+            }
+            startOfflineImport(uris);
+            return;
+        }
         if (requestCode == REQ_FILE) {
             ValueCallback<Uri[]> callback = pendingFileCallback;
             pendingFileCallback = null;
@@ -1132,6 +1180,15 @@ public class MainActivity extends Activity {
         }
         box.addView(row);
 
+        // v1.6.9: import official offline model files through SAF (no storage permission).
+        final Button bImport = dialogButton(t("导入离线模型"));
+        bImport.setTextSize(12f);
+        bImport.setOnClickListener(v -> openOfflineModelPicker());
+        LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        importLp.setMargins(dp(6), 0, dp(6), dp(2));
+        box.addView(bImport, importLp);
+
         final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(t("下载与缓存"))
                 .setView(box)
@@ -1304,6 +1361,112 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ------------------------------------------------------------------ offline model import (v1.6.9)
+
+    private void openOfflineModelPicker() {
+        if (isFinishing() || isDestroyed()) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(Intent.createChooser(intent, t("选择离线模型或 ZIP 包")), REQ_IMPORT_MODELS);
+            return;
+        } catch (ActivityNotFoundException first) {
+            DiagLog.w("import", "ACTION_OPEN_DOCUMENT picker missing; falling back to GET_CONTENT");
+        } catch (Throwable ex) {
+            DiagLog.e("import", "cannot open offline model picker", ex);
+            toast(t("未找到系统文件选择器，无法导入离线模型"));
+            return;
+        }
+        // Trimmed/container systems may expose only the legacy GET_CONTENT picker.
+        Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+        fallback.setType("*/*");
+        fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(Intent.createChooser(fallback, t("选择离线模型或 ZIP 包")), REQ_IMPORT_MODELS);
+        } catch (Throwable ex) {
+            DiagLog.e("import", "cannot open offline model picker", ex);
+            toast(t("未找到系统文件选择器，无法导入离线模型"));
+        }
+    }
+
+    private void startOfflineImport(final List<Uri> uris) {
+        if (offlineImporter != null) {
+            toast(t("正在导入离线模型，请稍候"));
+            return;
+        }
+        final OfflineModelImporter importer = new OfflineModelImporter(this, assetServer);
+        offlineImporter = importer;
+        final TextView progress = new TextView(this);
+        progress.setTextSize(14f);
+        progress.setTextColor(getColor(R.color.text));
+        progress.setPadding(dp(20), dp(12), dp(20), dp(8));
+        progress.setText(t("正在准备导入离线模型…"));
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(t("导入离线模型"))
+                .setView(progress)
+                .setNegativeButton(t("取消"), (d, w) -> {
+                    importer.cancel();
+                    progress.setText(t("正在取消…"));
+                })
+                .setCancelable(false)
+                .create();
+        offlineImportDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (offlineImportDialog == d) offlineImportDialog = null;
+        });
+        dialog.show();
+        ioExecutor.execute(() -> {
+            OfflineModelImporter.BatchResult result = importer.importUris(uris,
+                    (name, index, total) -> runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed() && offlineImportDialog == dialog) {
+                            progress.setText(t("正在导入：") + name + "（" + index + " / " + total + "）");
+                        }
+                    }));
+            runOnUiThread(() -> finishOfflineImport(importer, result, dialog));
+        });
+    }
+
+    private void finishOfflineImport(OfflineModelImporter importer,
+                                     OfflineModelImporter.BatchResult result,
+                                     AlertDialog progressDialog) {
+        if (offlineImporter == importer) offlineImporter = null;
+        try { progressDialog.dismiss(); } catch (Throwable ignored) { }
+        if (offlineImportDialog == progressDialog) offlineImportDialog = null;
+        if (isFinishing() || isDestroyed()) return;
+        StringBuilder sb = new StringBuilder();
+        if (!result.batchError.isEmpty()) sb.append(result.batchError).append("\n\n");
+        sb.append(t("成功 ")).append(result.ok)
+                .append(t("，已存在 ")).append(result.skipped)
+                .append(t("，失败 ")).append(result.failed);
+        if (result.cancelled) sb.append(t("，已取消"));
+        for (OfflineModelImporter.ItemResult item : result.items) {
+            if (item.outcome == OfflineModelImporter.OUTCOME_OK) {
+                sb.append("\n- ").append(item.name);
+            } else if (item.outcome == OfflineModelImporter.OUTCOME_SKIPPED) {
+                sb.append("\n- ").append(item.name).append(t("（已存在）"));
+            } else {
+                sb.append("\n- ").append(item.name).append(": ").append(item.reason);
+            }
+        }
+        if (result.ok > 0) {
+            sb.append("\n\n").append(t("如页面正在等待模型，请在准备失败提示中点击“重试”。"));
+        }
+        String title;
+        if (result.cancelled) title = t("已取消导入");
+        else if (result.batchError.isEmpty() && result.failed == 0) title = t("离线导入完成");
+        else title = t("离线导入结果");
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(sb.toString())
+                .setPositiveButton(t("确定"), null)
+                .show();
+    }
+
     // ------------------------------------------------------------------ first-run onboarding (v1.3.0)
 
     private void maybeShowOnboarding() {
@@ -1402,6 +1565,10 @@ public class MainActivity extends Activity {
 
     private void retryPageLoad() {
         if (webView == null || isFinishing() || isDestroyed()) return;
+        if (!preflightPassed) {
+            startCapabilityPreflight();
+            return;
+        }
         DiagLog.i("page", "retrying page load after preparation failure");
         toast(t("正在重试加载…"));
         pageFinished = false;
@@ -1410,6 +1577,200 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             DiagLog.w("page", "retry load failed: " + t);
             toast(t("重试失败，请稍后再试"));
+        }
+    }
+
+    // ------------------------------------------------------------------ WebView capability preflight (v1.6.9)
+
+    private void clearPreflightTimeout() {
+        if (preflightTimeout != null) {
+            mainHandler.removeCallbacks(preflightTimeout);
+            preflightTimeout = null;
+        }
+    }
+
+    private void dismissCapabilityDialog() {
+        if (capabilityDialog != null) {
+            try { capabilityDialog.dismiss(); } catch (Throwable ignored) { }
+            capabilityDialog = null;
+        }
+    }
+
+    /** Loads the local capability probe before the real page; never trusts the probe as the app page. */
+    private void startCapabilityPreflight() {
+        if (webView == null || isFinishing() || isDestroyed()) return;
+        clearPreflightTimeout();
+        dismissCapabilityDialog();
+        final int gen = ++preflightGeneration;
+        preflightInProgress = true;
+        preflightPassed = false;
+        pageFinished = false;
+        trustedPage = false;
+        PackageInfo wp = null;
+        try { wp = WebView.getCurrentWebViewPackage(); } catch (Throwable ignored) { }
+        if (wp == null) {
+            DiagLog.w("webview", "capability preflight: no WebView provider");
+            handleCapabilityResult(gen, WebViewCapabilityPolicy.evaluate(
+                    WebViewCapabilityPolicy.NATIVE_PROVIDER_MISSING, null));
+            return;
+        }
+        DiagLog.i("webview", "capability preflight started; provider=" + wp.packageName + " " + wp.versionName);
+        try {
+            loadingBar.setVisibility(View.VISIBLE);
+            webView.loadUrl(WebAssetServer.CAPABILITY_URL);
+        } catch (Throwable t) {
+            DiagLog.w("webview", "capability probe load failed: " + t);
+            handleCapabilityResult(gen, WebViewCapabilityPolicy.evaluate(
+                    WebViewCapabilityPolicy.NATIVE_PROBE_ERROR, null));
+            return;
+        }
+        preflightTimeout = () -> {
+            if (gen == preflightGeneration && preflightInProgress
+                    && !isFinishing() && !isDestroyed()) {
+                DiagLog.w("webview", "capability probe timed out");
+                handleCapabilityResult(gen, WebViewCapabilityPolicy.evaluate(
+                        WebViewCapabilityPolicy.NATIVE_TIMEOUT, null));
+            }
+        };
+        mainHandler.postDelayed(preflightTimeout, CAPABILITY_PROBE_TIMEOUT_MS);
+    }
+
+    private void runCapabilityProbe(final int generation) {
+        if (webView == null || generation != preflightGeneration || !preflightInProgress
+                || isFinishing() || isDestroyed()) return;
+        try {
+            webView.evaluateJavascript(
+                    "(window.__tinyasrCapabilityResult ? JSON.stringify(window.__tinyasrCapabilityResult) : '')",
+                    value -> {
+                        if (generation != preflightGeneration || !preflightInProgress
+                                || isFinishing() || isDestroyed()) return;
+                        Map<String, Boolean> features = parseCapabilityProbe(value);
+                        int status = features == null
+                                ? WebViewCapabilityPolicy.NATIVE_PROBE_ERROR
+                                : WebViewCapabilityPolicy.NATIVE_OK;
+                        handleCapabilityResult(generation, WebViewCapabilityPolicy.evaluate(status, features));
+                    });
+        } catch (Throwable t) {
+            DiagLog.w("webview", "capability probe evaluate failed: " + t);
+            handleCapabilityResult(generation, WebViewCapabilityPolicy.evaluate(
+                    WebViewCapabilityPolicy.NATIVE_PROBE_ERROR, null));
+        }
+    }
+
+    private Map<String, Boolean> parseCapabilityProbe(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || "null".equals(trimmed)) return null;
+        try {
+            Object decoded = new JSONTokener(trimmed).nextValue();
+            if (!(decoded instanceof String)) return null;
+            String json = ((String) decoded).trim();
+            if (json.isEmpty() || "null".equals(json)) return null;
+            JSONObject object = new JSONObject(json);
+            Map<String, Boolean> features = new HashMap<>();
+            JSONArray names = object.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    String key = names.optString(i, "");
+                    if (!key.isEmpty()) features.put(key, object.optBoolean(key, false));
+                }
+            }
+            return features.isEmpty() ? null : features;
+        } catch (Throwable t) {
+            DiagLog.w("webview", "capability probe result parse failed: " + t);
+            return null;
+        }
+    }
+
+    private void handleCapabilityResult(int generation, WebViewCapabilityPolicy.Result result) {
+        if (generation != preflightGeneration || !preflightInProgress
+                || isFinishing() || isDestroyed()) return;
+        clearPreflightTimeout();
+        preflightInProgress = false;
+        if (result.blocked) {
+            DiagLog.w("webview", "capability preflight blocked; reason=" + result.reason
+                    + ", missing=" + result.missingRequired);
+            showCapabilityDialog(result);
+            return;
+        }
+        preflightPassed = true;
+        DiagLog.i("webview", "capability preflight passed; optionalMissing=" + result.missingOptional);
+        if (webView == null) return;
+        try {
+            pageFinished = false;
+            trustedPage = false;
+            webView.loadUrl(WebAssetServer.START_URL);
+        } catch (Throwable t) {
+            DiagLog.e("page", "cannot load main page after capability preflight", t);
+            toast(t("页面加载失败，请重新打开应用"));
+        }
+    }
+
+    private String capabilityProviderLabel() {
+        try {
+            PackageInfo wp = WebView.getCurrentWebViewPackage();
+            if (wp != null) {
+                return wp.packageName + " " + wp.versionName + " (" + wp.versionCode + ")";
+            }
+        } catch (Throwable ignored) { }
+        return "";
+    }
+
+    private void showCapabilityDialog(WebViewCapabilityPolicy.Result result) {
+        if (isFinishing() || isDestroyed()) return;
+        loadingBar.setVisibility(View.GONE);
+        StringBuilder msg = new StringBuilder();
+        if (WebViewCapabilityPolicy.REASON_PROVIDER_MISSING.equals(result.reason)) {
+            msg.append(t("未检测到可用的系统 WebView。请安装或启用 Android System WebView / Chrome 后重试。"));
+        } else if (WebViewCapabilityPolicy.REASON_TIMEOUT.equals(result.reason)) {
+            msg.append(t("检测系统 WebView 能力超时。请重试；若仍失败，请更新 Android System WebView / Chrome。"));
+        } else if (WebViewCapabilityPolicy.REASON_PROBE_ERROR.equals(result.reason)) {
+            msg.append(t("无法检测系统 WebView 能力。请重试；若仍失败，请更新 Android System WebView / Chrome。"));
+        } else {
+            msg.append(t("当前系统 WebView 缺少运行 TinyASR 所需的以下能力：")).append("\n");
+            for (String key : result.missingRequired) msg.append("• ").append(key).append("\n");
+            msg.append("\n").append(t("请更新 Android System WebView / Chrome 后重试。"));
+        }
+        String provider = capabilityProviderLabel();
+        if (!provider.isEmpty()) {
+            msg.append("\n\n").append(t("当前 WebView：")).append(provider);
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(t("WebView 兼容性检查未通过"))
+                .setMessage(msg.toString())
+                .setPositiveButton(t("重试"), (d, w) -> startCapabilityPreflight())
+                .setNeutralButton(t("打开 WebView 设置"), (d, w) -> openWebViewSettings())
+                .setNegativeButton(t("退出应用"), (d, w) -> finish())
+                .setCancelable(false)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (capabilityDialog == d) capabilityDialog = null;
+        });
+        capabilityDialog = dialog;
+        dialog.show();
+    }
+
+    private void openWebViewSettings() {
+        try {
+            startActivity(new Intent("android.settings.WEBVIEW_SETTINGS"));
+            return;
+        } catch (Throwable ignored) { }
+        try {
+            PackageInfo wp = WebView.getCurrentWebViewPackage();
+            if (wp != null) {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.parse("package:" + wp.packageName));
+                startActivity(intent);
+                return;
+            }
+        } catch (Throwable ignored) { }
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Throwable t) {
+            DiagLog.w("webview", "cannot open WebView settings: " + t);
+            toast(t("无法打开系统设置，请手动更新 Android System WebView / Chrome"));
         }
     }
 
@@ -3952,6 +4313,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        if (webView != null && !preflightPassed && !preflightInProgress && capabilityDialog == null
+                && !isFinishing() && !isDestroyed()) {
+            // Returning from system WebView settings: re-run the probe so an updated WebView can proceed.
+            DiagLog.i("webview", "resuming without a passed capability preflight; re-probing");
+            startCapabilityPreflight();
+        }
         if (stoppedInBackground) {
             stoppedInBackground = false;
             // The page was already reset when the app went to the background; tell the user how to resume.
@@ -4058,6 +4425,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         DiagLog.i("app", "MainActivity.onDestroy (finishing=" + isFinishing() + ")");
+        preflightGeneration++;
+        preflightInProgress = false;
+        clearPreflightTimeout();
+        dismissCapabilityDialog();
+        OfflineModelImporter imp = offlineImporter;
+        offlineImporter = null;
+        if (imp != null) {
+            try { imp.cancel(); } catch (Throwable ignored) { }
+        }
+        if (offlineImportDialog != null) {
+            try { offlineImportDialog.dismiss(); } catch (Throwable ignored) { }
+            offlineImportDialog = null;
+        }
         retranscribing = false;
         if (retranscriptionProgress != null) {
             try { retranscriptionProgress.dismiss(); } catch (Throwable ignored) { }

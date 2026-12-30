@@ -37,6 +37,8 @@ $files = @(
     (Join-Path $src 'DiagnosticPack.java'),
     (Join-Path $src 'DiagnosticRedactor.java'),
     (Join-Path $src 'LogFilter.java'),
+    (Join-Path $src 'OfflineImportPolicy.java'),
+    (Join-Path $src 'WebViewCapabilityPolicy.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\PcmResamplerBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\ResumePlannerBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\QuotaPlannerBridge.java'),
@@ -45,6 +47,8 @@ $files = @(
     (Join-Path $testSrc 'com\tinyasr\mobile\UiTextBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\DiagnosticPackBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\LogFilterBridge.java'),
+    (Join-Path $testSrc 'com\tinyasr\mobile\OfflineImportPolicyBridge.java'),
+    (Join-Path $testSrc 'com\tinyasr\mobile\WebViewCapabilityBridge.java'),
     (Join-Path $testSrc 'PcmResamplerTest.java'),
     (Join-Path $testSrc 'ResumePlannerTest.java'),
     (Join-Path $testSrc 'QuotaPlannerTest.java'),
@@ -52,7 +56,9 @@ $files = @(
     (Join-Path $testSrc 'SubtitleTest.java'),
     (Join-Path $testSrc 'DiagnosticPackTest.java'),
     (Join-Path $testSrc 'LogFilterTest.java'),
-    (Join-Path $testSrc 'UiTextTest.java')
+    (Join-Path $testSrc 'UiTextTest.java'),
+    (Join-Path $testSrc 'OfflineImportPolicyTest.java'),
+    (Join-Path $testSrc 'WebViewCapabilityPolicyTest.java')
 )
 & javac -encoding UTF-8 --release 11 -d $out @files
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
@@ -74,7 +80,11 @@ $diagnosticPackExit = $LASTEXITCODE
 $logFilterExit = $LASTEXITCODE
 & java -cp $out UiTextTest
 $uiTextExit = $LASTEXITCODE
-$unitExit = if ($resamplerExit -eq 0 -and $plannerExit -eq 0 -and $quotaExit -eq 0 -and $recordingExit -eq 0 -and $subtitleExit -eq 0 -and $diagnosticPackExit -eq 0 -and $logFilterExit -eq 0 -and $uiTextExit -eq 0) { 0 } else { 1 }
+& java -cp $out OfflineImportPolicyTest
+$offlineImportExit = $LASTEXITCODE
+& java -cp $out WebViewCapabilityPolicyTest
+$webViewCapabilityExit = $LASTEXITCODE
+$unitExit = if ($resamplerExit -eq 0 -and $plannerExit -eq 0 -and $quotaExit -eq 0 -and $recordingExit -eq 0 -and $subtitleExit -eq 0 -and $diagnosticPackExit -eq 0 -and $logFilterExit -eq 0 -and $uiTextExit -eq 0 -and $offlineImportExit -eq 0 -and $webViewCapabilityExit -eq 0) { 0 } else { 1 }
 
 Write-Host '[3/3] model manifest consistency (python)...'
 python (Join-Path $root 'tools\check_manifest.py')
@@ -85,5 +95,5 @@ if ($unitExit -eq 0 -and $manifestExit -eq 0) {
     Write-Host 'JAVA_TESTS_OK'
     exit 0
 }
-Write-Host ("JAVA_TESTS_FAILED (resampler={0}, planner={1}, quota={2}, recording={3}, subtitle={4}, diagnosticPack={5}, logFilter={6}, uiText={7}, manifest={8})" -f $resamplerExit, $plannerExit, $quotaExit, $recordingExit, $subtitleExit, $diagnosticPackExit, $logFilterExit, $uiTextExit, $manifestExit)
+Write-Host ("JAVA_TESTS_FAILED (resampler={0}, planner={1}, quota={2}, recording={3}, subtitle={4}, diagnosticPack={5}, logFilter={6}, uiText={7}, offlineImport={8}, webViewCapability={9}, manifest={10})" -f $resamplerExit, $plannerExit, $quotaExit, $recordingExit, $subtitleExit, $diagnosticPackExit, $logFilterExit, $uiTextExit, $offlineImportExit, $webViewCapabilityExit, $manifestExit)
 exit 1

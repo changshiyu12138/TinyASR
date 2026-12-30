@@ -2,19 +2,19 @@
   "application": "TinyASR Android",
   "artifacts": {
     "apk": {
-      "file": "dist/TinyASR-Android-1.6.8.apk",
-      "sha256": "6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290",
-      "size": 1030871
+      "file": "dist/TinyASR-Android-1.6.9.apk",
+      "sha256": "85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd",
+      "size": 1055519
     },
     "sourcePackage": {
-      "file": "dist/TinyASR-Android-1.6.8-source.zip",
-      "sha256": "11cac166b42fb69b748cba133241c56c5ec50ff189ccac45cd60e11f3c11d574",
-      "size": 5843519
+      "file": "dist/TinyASR-Android-1.6.9-source.zip",
+      "sha256": "0c0f2e860f15fa7a2a16dfbaa46277c8936fe463b639ed11871634b5b2bdda54",
+      "size": 5897520
     }
   },
   "license": {
     "spdx": "GPL-3.0-or-later",
-    "spdxHeaderFiles": 50
+    "spdxHeaderFiles": 58
   },
   "modelManifest": {
     "file": "app/src/main/assets/model-manifest.json",
@@ -52,8 +52,8 @@
     "repository": "dkaraush/tinyasr",
     "snapshot": "patched working tree in the source package (patches listed below)"
   },
-  "versionCode": 21,
-  "versionName": "1.6.8",
+  "versionCode": 22,
+  "versionName": "1.6.9",
   "wasm": [
     {
       "file": "app/src/main/assets/web/tinyasr-relaxed.wasm",

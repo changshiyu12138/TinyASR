@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyASR capability probe</title>
+</head>
+<body>
+<script>
+(function () {
+  var wasm = typeof WebAssembly === "object" && WebAssembly !== null;
+  var audioWorkletAddModule = false;
+  try {
+    var Ctor = window.AudioContext || window.webkitAudioContext;
+    if (typeof Ctor === "function") {
+      var ctx = new Ctor();
+      audioWorkletAddModule = !!(ctx.audioWorklet && typeof ctx.audioWorklet.addModule === "function");
+      if (ctx && typeof ctx.close === "function") {
+        try {
+          var closing = ctx.close();
+          if (closing && typeof closing.catch === "function") closing.catch(function () {});
+        } catch (ignored) {}
+      }
+    }
+  } catch (ignored) {}
+  window.__tinyasrCapabilityResult = {
+    wasm: wasm,
+    wasmModule: wasm && typeof WebAssembly.Module === "function",
+    wasmInstance: wasm && typeof WebAssembly.Instance === "function",
+    wasmMemory: wasm && typeof WebAssembly.Memory === "function",
+    wasmValidate: wasm && typeof WebAssembly.validate === "function",
+    worker: typeof Worker === "function",
+    fetch: typeof fetch === "function",
+    response: typeof Response === "function",
+    promise: typeof Promise === "function",
+    blob: typeof Blob === "function",
+    createObjectURL: typeof URL === "function" && typeof URL.createObjectURL === "function",
+    textDecoder: typeof TextDecoder === "function",
+    audioContext: typeof (window.AudioContext || window.webkitAudioContext) === "function",
+    audioWorkletNode: typeof AudioWorkletNode === "function",
+    audioWorkletAddModule: audioWorkletAddModule,
+    offlineAudioContext: typeof OfflineAudioContext === "function",
+    mediaDevices: !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function"),
+    sharedArrayBuffer: typeof SharedArrayBuffer === "function" && window.crossOriginIsolated === true
+  };
+})();
+</script>
+</body>
+</html>

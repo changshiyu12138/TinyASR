@@ -1,6 +1,19 @@
 # Changelog
 
-Current version: **1.6.8** (versionCode 21)
+Current version: **1.6.9** (versionCode 22)
+
+## 1.6.9 - 2026-12-30 | Offline model import, WebView startup preflight, and emulator smoke
+
+**Features and fixes**
+- **Offline model import (F-11)**: "Downloads & cache" gains "Import offline models": pick one or more official `.gz` model/component files, or a ZIP containing them (at the root or under one top-level folder), through the system file picker. Each file is streamed against the embedded `model-manifest.json` (exact size + SHA-256) into a temporary `.importing` file and only then atomically renamed into the cache with a `.verified` marker. Unknown names, path traversal, duplicate/unsafe ZIP entries, size or hash mismatches, oversized bundles, and insufficient free space or cache quota are rejected without leaving temporary files. Valid cached files are skipped; corrupt cached files are replaced only after a successful verified import. Downloads, deletes and cache clearing are refused while an import is active; the cache list refreshes when it finishes and the page is not retried automatically. Logs record only model names/results/sizes/timing, never URIs or local paths.
+- **WebView capability preflight (S-06)**: before loading the main page, a local `assets/web/capability.html` probe checks WebAssembly (Module/Instance/Memory/validate), Worker, fetch/Response, Promise, Blob/URL.createObjectURL, TextDecoder, AudioContext, AudioWorkletNode/addModule and OfflineAudioContext. `navigator.mediaDevices` and SharedArrayBuffer/crossOriginIsolated are optional only (native AudioRecord and single-thread fallbacks exist). Missing required capabilities, unavailable WebView provider, timeout (3 s) or probe errors show an actionable dialog (Retry / Open WebView settings / Exit app) without loading the main page or granting JS-bridge trust; returning from system settings re-runs the probe. The result is written to the diagnostic log.
+- **Emulator smoke (E-01 partial)**: new `tools/android_smoke.py` and optional `tools/ci.ps1 -SmokeAvd <avd>`: boots or reuses an Android emulator, installs the APK with cleared data, cold-starts it, verifies the preflight and main page, handles the offline first-run warning and onboarding, opens the menu and diagnostic dialog (hint and Refresh button), and checks for a clean exit and no FATAL crash. This first version needs no network, model download or transcription; the default six-step CI and its `CI_OK` format are unchanged.
+- **Compatibility/permissions**: `AndroidManifest.xml` adds `<queries>` so Android 11+ `resolveActivity()` can discover document pickers; no permission is added (still 7), and offline import falls back to `ACTION_GET_CONTENT`. `UiText` has 579 entries (571 Chinese strings + 8 punctuation helpers); the Chinese/English pages, WASM and model manifest are unchanged.
+
+**Verification**
+- JVM **271 assertions**, including new `OfflineImportPolicyTest` (36) and `WebViewCapabilityPolicyTest` (11); 51 release-tool tests; 58 SPDX-tagged project source files; the source package and release manifest are rebuilt by step 6.
+- Android 15 ATD emulator (WebView 124, no network): a ZIP with four models imported in about 0.36 s with the correct cache list and total; an offline restart hit only the imported cache and completed an English TTS file transcription; raw multi-select produced 1 success and 2 failures (corrupt size, unknown name); a 35.5 MiB pack was refused under a 60 MiB quota without writing; a traversal ZIP was rejected; no `.importing` files remained and every `.verified` hash matched the manifest. WebView preflight passed in about 0.2 s with optional `sharedArrayBuffer` missing; the smoke script passed end-to-end with `--avd` (`SMOKE_OK`).
+- The 64 real-device checks and physical-device validation remain pending. The negative old-WebView dialog is covered only by policy unit tests. The ATD image lacks a system document picker, so the SAF path was verified with a temporary external test picker that is not part of the app. See `TEST-REPORT.md` section v1.6.9.
 
 ## 1.6.8 - 2026-12-30 | Log retention and retrieval improvements
 

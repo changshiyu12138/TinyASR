@@ -1,6 +1,19 @@
 # 版本更新日志 / 版本更新信息
 
-当前版本：**1.6.8**（versionCode 21）
+当前版本：**1.6.9**（versionCode 22）
+
+## 1.6.9 — 2026-12-30｜离线模型导入、WebView 启动预检与模拟器冒烟
+
+**功能与修复**
+- **离线模型导入（F-11）**：“下载与缓存”新增“导入离线模型”：通过系统文件选择器一次选择一个或多个官方 `.gz` 模型/组件文件，或包含这些文件的 ZIP（根目录或单一顶层目录）。逐文件按内置 `model-manifest.json` 的精确大小与 SHA-256 流式校验，先写 `.importing` 临时文件，校验通过后原子改名为缓存文件并写入 `.verified`；未知名称、路径穿越、重复/越界 ZIP 条目、哈希或大小不符、离线包过大、空间或缓存限额不足均拒绝且不留下临时文件；已有有效缓存跳过，损坏缓存仅在导入校验成功后替换。导入期间拒绝下载、删除和清空缓存；完成后刷新缓存列表，不自动重试页面；日志仅记录模型文件名/结果/大小/耗时，不记录 URI 或本地路径。
+- **WebView 启动前能力预检（S-06）**：主页面加载前先用本地 `assets/web/capability.html` 检测 WebAssembly（Module/Instance/Memory/validate）、Worker、fetch/Response、Promise、Blob/URL.createObjectURL、TextDecoder、AudioContext、AudioWorkletNode/addModule 与 OfflineAudioContext；`navigator.mediaDevices` 与 SharedArrayBuffer/crossOriginIsolated 仅为可选能力（分别有原生 AudioRecord 与单线程回退）。缺失必需能力、WebView 提供方不可用、超时（3 秒）或异常时显示可操作对话框（重试 / 打开 WebView 设置 / 退出应用），不加载主页面、不授予 JS 桥信任；从系统设置返回应用时自动重新探测。检测结果写入诊断日志。
+- **模拟器冒烟脚本（E-01 部分）**：新增 `tools/android_smoke.py`，并在 `tools/ci.ps1` 增加可选 `-SmokeAvd <avd>`：自动启动/复用 Android 模拟器、安装并清数据、冷启动、校验 WebView 预检与主页面完成、处理离线首次准备提示与跳过引导、打开菜单与诊断对话框（校验搜索提示与“刷新”按钮）、检查干净退出与无 FATAL 崩溃。首版不依赖网络、模型下载或转写，默认六步 CI 与 `CI_OK` 格式不变。
+- **兼容性与权限**：`AndroidManifest.xml` 增加 `<queries>` 让 Android 11+ 的 `resolveActivity()` 能发现系统文件选择器；不新增权限（仍为 7 项），离线导入也可回退到 `ACTION_GET_CONTENT`。`UiText` 579 条（571 中文文案 + 8 标点），中文/English 页面、WASM、模型清单未改。
+
+**验证**
+- JVM **271 项**：新增 `OfflineImportPolicyTest` 36 项、`WebViewCapabilityPolicyTest` 11 项；发布工具测试 51 项、SPDX 58 个自有源码文件；源码包/发布清单由第 6 步自动重建。
+- Android 15 ATD 模拟器（WebView 124，无网络）实测：ZIP 导入 4 个模型约 0.36 秒，缓存列表与总数正确；离线重启后仅命中已导入缓存并完成英文 TTS 文件转写；原始文件多选 1 成功/2 失败（坏文件大小不符、未知名称被拒）；60 MiB 限额下导入 35.5 MiB 语言包被拒且无写入；路径穿越 ZIP 被拒；导入后无 `.importing` 残留且 `.verified` 哈希与清单一致。WebView 预检约 0.2 秒通过、可选缺失 `sharedArrayBuffer` 不阻断；冒烟脚本 `--avd` 全流程返回 `SMOKE_OK`。
+- 真机 64 项与实体设备验证仍待执行；真实旧 WebView 的负向对话框仅由策略单测覆盖；模拟器无系统文件选择器，本次用临时外部测试选择器（不随应用发布）完成 SAF 链路验证。详见 `TEST-REPORT.md` §v1.6.9。
 
 ## 1.6.8 — 2026-12-30｜日志保存与检索优化
 

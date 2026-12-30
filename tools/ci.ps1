@@ -17,6 +17,8 @@
     6. tools/test_release_artifacts.py + tools/release_artifacts.py - SPDX headers in all
        project-owned sources, deterministic source package, release manifest (hashes/sizes),
        and manifest verification (skippable with -SkipReleaseArtifacts)
+    Optional after step 5: tools/android_smoke.py - install/start/preflight/diagnostics on
+       an Android emulator (enabled by passing -SmokeAvd <avd-name>; needs emulator + adb)
 
   Version defaults are read from build-apk.ps1 unless -VersionName/-VersionCode are given.
   Exit code 0 and "CI_OK ..." when every enabled step passes.
@@ -33,6 +35,7 @@ param(
     [switch]$SkipPatchTest,
     [switch]$SkipReleaseArtifacts,
     [string]$UpstreamDir = '',
+    [string]$SmokeAvd = '',
     [switch]$CheckRepro
 )
 $ErrorActionPreference = 'Continue'
@@ -44,6 +47,7 @@ $e2e = Join-Path $root 'tools\e2e_web_test.py'
 $apkCheck = Join-Path $root 'tools\check_apk.py'
 $releaseTool = Join-Path $root 'tools\release_artifacts.py'
 $releaseTests = Join-Path $root 'tools\test_release_artifacts.py'
+$smokeScript = Join-Path $root 'tools\android_smoke.py'
 
 function Fail([string]$message) {
     Write-Host ''
@@ -149,6 +153,15 @@ if ($SkipApkCheck) {
     $fi = Get-Item $apkOut
     $fh = (Get-FileHash $apkOut -Algorithm SHA256).Hash.ToLower()
     Write-Host ''
+}
+
+# ---------------------------------------------------------------- optional emulator smoke
+if ($SmokeAvd) {
+    Write-Host ('[CI smoke] Android emulator smoke on AVD {0} (tools/android_smoke.py)...' -f $SmokeAvd)
+    & python $smokeScript --apk $apkOut --avd $SmokeAvd --sdk $Sdk
+    if ($LASTEXITCODE -ne 0) { Fail 'android_smoke.py failed' }
+} else {
+    Write-Host '[CI smoke] skipped (pass -SmokeAvd <avd-name> to enable)'
 }
 
 # ---------------------------------------------------------------- 6) release artifacts

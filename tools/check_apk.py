@@ -41,9 +41,11 @@ REQUIRED_CLASSES = [
     "SubtitleFormatter", "RecordingNaming", "ResumePlanner", "QuotaPlanner",
     "PcmResampler", "NativeMic", "BackgroundRecordingService", "DownloadService", "AppSettings",
     "AllowedModels", "DiagLog", "UiText", "UiLocale", "DiagnosticPack", "DiagnosticRedactor", "LogFilter",
+    "OfflineImportPolicy", "OfflineModelImporter", "WebViewCapabilityPolicy",
 ]
 REQUIRED_ASSETS = [
-    "assets/web/index.html", "assets/web/index_en.html", "assets/web/tinyasr.wasm", "assets/web/tinyasr-relaxed.wasm",
+    "assets/web/index.html", "assets/web/index_en.html", "assets/web/capability.html",
+    "assets/web/tinyasr.wasm", "assets/web/tinyasr-relaxed.wasm",
     "assets/model-manifest.json", "assets/licenses/CHANGELOG.md", "assets/licenses/PRIVACY.md",
     "assets/licenses/CHANGES.md", "assets/licenses/THIRD_PARTY_NOTICES.md",
     "assets/licenses/tinyasr-LICENSE.txt", "assets/licenses/CHANGELOG_en.md",
@@ -147,6 +149,10 @@ def main():
         for m in PAGE_MARKERS:
             check("English page marker: " + m, m in page_en)
         check("English page contains no CJK characters", not re.search(r"[\u4e00-\u9fff]", page_en))
+    repo_capability = os.path.join(root, "app", "src", "main", "assets", "web", "capability.html")
+    if "assets/web/capability.html" in names and os.path.isfile(repo_capability):
+        check("packaged capability probe byte-identical to repo",
+              sha256_bytes(z.read("assets/web/capability.html")) == sha256(repo_capability))
     repo_manifest = os.path.join(root, "app", "src", "main", "assets", "model-manifest.json")
     if "assets/model-manifest.json" in names and os.path.isfile(repo_manifest):
         check("packaged model-manifest.json identical to repo", sha256_bytes(z.read("assets/model-manifest.json")) == sha256(repo_manifest))
