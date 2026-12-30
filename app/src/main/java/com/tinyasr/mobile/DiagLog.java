@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 package com.tinyasr.mobile;
 
 import static com.tinyasr.mobile.UiText.t;
@@ -5,6 +7,7 @@ import static com.tinyasr.mobile.UiText.t;
 import android.content.ContentValues;
 import android.content.Context;
 import android.Manifest;
+import android.content.SharedPreferences;
 import android.app.ActivityManager;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -15,6 +18,8 @@ import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Log;
 import android.webkit.WebView;
+
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -31,8 +36,13 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Persistent diagnostic log (app logcat + rotating file in filesDir/logs/tinyasr.log).
+ * Persistent diagnostic log (app logcat + rotating files in filesDir/logs/tinyasr.log and tinyasr.old.log).
  * The in-app "诊断" dialog can view, copy, clear and export it (Downloads/TinyASR on API 29+).
+ * Since v1.6.8 each log segment keeps up to 2 MiB; the current and previous segments are read,
+ * displayed, searched and exported together (same for events.jsonl / events.old.jsonl), so a long
+ * recording that triggers rotation no longer loses the earlier half from the diagnostic bundle.
+ * A clean-exit marker and the previous-exit note at the next real process start help distinguish
+ * force-stops/system kills from clean Activity destruction.
  *
  * v1.1.1: normal log writes are queued to a single daemon writer thread (bounded queue, drop-on-full)
  * so callers on the UI/download/JS-bridge threads never block on disk I/O. Crash logs use logSync().
@@ -40,9 +50,12 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class DiagLog {
     private static final String TAG = "TinyASR";
-    private static final long MAX_BYTES = 1500 * 1024;
+    private static final long MAX_BYTES = 2 * 1024 * 1024;
+    private static final long MAX_EVENTS_BYTES = 1024 * 1024;
     private static final int QUEUE_CAPACITY = 4096;
     private static final int JS_MAX_LINES_PER_SECOND = 20;
+    private static final String STATE_PREFS = "diag_state";
+    private static final String KEY_CLEAN_EXIT_MS = "clean_exit_ms";
 
     private static final Object FILE_LOCK = new Object();
     private static final Object JS_LOCK = new Object();
@@ -54,7 +67,11 @@ final class DiagLog {
     private static Context appContext;
     private static File logFile;
     private static File oldFile;
+    private static File eventsFile;
+    private static File eventsOldFile;
+    private static long initElapsedMs;
     private static volatile boolean writerStarted;
+    private static boolean processStartLogged;
 
     // page-log rate limiter state
     private static long jsWindowStart;
@@ -69,16 +86,66 @@ final class DiagLog {
         if (!dir.isDirectory()) dir.mkdirs();
         logFile = new File(dir, "tinyasr.log");
         oldFile = new File(dir, "tinyasr.old.log");
+        eventsFile = new File(dir, "events.jsonl");
+        eventsOldFile = new File(dir, "events.old.jsonl");
+        boolean firstInProcess = !processStartLogged;
+        processStartLogged = true;
+        if (initElapsedMs == 0) initElapsedMs = SystemClock.elapsedRealtime();
         synchronized (FILE_LOCK) {
             try {
                 if (logFile.length() > MAX_BYTES) {
                     if (oldFile.exists()) oldFile.delete();
                     logFile.renameTo(oldFile);
                 }
+                if (eventsFile.length() > MAX_EVENTS_BYTES) {
+                    if (eventsOldFile.exists()) eventsOldFile.delete();
+                    eventsFile.renameTo(eventsOldFile);
+                }
             } catch (Throwable ignored) { }
         }
         startWriter();
-        log("INFO", "diag", "===== app process start =====");
+        if (firstInProcess) {
+            log("INFO", "diag", "===== app process start =====");
+            logPreviousExitMarker();
+        } else {
+            // Activity recreation in the same process: a marker written by the old Activity is stale.
+            clearCleanExitMarker();
+        }
+    }
+
+    /** True once per real process start; Activity recreations do not repeat this, and stale markers are cleared. */
+    private static void logPreviousExitMarker() {
+        if (appContext == null) return;
+        try {
+            SharedPreferences sp = appContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+            long cleanMs = sp.getLong(KEY_CLEAN_EXIT_MS, 0L);
+            if (cleanMs > 0) {
+                sp.edit().remove(KEY_CLEAN_EXIT_MS).commit();
+                log("INFO", "diag", "previous exit marker: clean onDestroy at " + formatTs(cleanMs));
+            } else {
+                log("INFO", "diag", "previous exit marker: absent (first run, force-stop, system kill, or abnormal exit)");
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void clearCleanExitMarker() {
+        if (appContext == null) return;
+        try {
+            appContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                    .edit().remove(KEY_CLEAN_EXIT_MS).commit();
+        } catch (Throwable ignored) { }
+    }
+
+    /** Called by the single Activity when it finishes normally (not on configuration recreation). */
+    static void markCleanExit() {
+        if (appContext == null) return;
+        try {
+            boolean saved = appContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                    .edit().putLong(KEY_CLEAN_EXIT_MS, System.currentTimeMillis()).commit();
+            log("INFO", "diag", saved ? "clean exit marker saved (onDestroy)" : "clean exit marker save failed");
+        } catch (Throwable t) {
+            log("WARN", "diag", "clean exit marker failed: " + t);
+        }
     }
 
     private static void startWriter() {
@@ -111,6 +178,63 @@ final class DiagLog {
     static String e(String tag, String msg) {
         log("ERROR", tag, msg);
         return msg;
+    }
+
+    /**
+     * v1.6.4: structured phase event, one JSON object per line in events.jsonl. Low-frequency by design
+     * (page ready, model download/cache hit, model load, first text). Fields must be a JSON object string.
+     */
+    static void event(String kind, String tag, String fieldsJson) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ts", System.currentTimeMillis());
+            o.put("uptimeMs", SystemClock.elapsedRealtime());
+            o.put("sinceInitMs", initElapsedMs == 0 ? 0 : SystemClock.elapsedRealtime() - initElapsedMs);
+            o.put("kind", kind == null ? "" : kind);
+            o.put("tag", tag == null ? "" : tag);
+            if (fieldsJson != null && !fieldsJson.trim().isEmpty()) {
+                try {
+                    o.put("fields", new JSONObject(fieldsJson));
+                } catch (Throwable t) {
+                    o.put("raw", fieldsJson.length() > 1000 ? fieldsJson.substring(0, 1000) : fieldsJson);
+                }
+            }
+        } catch (Throwable t) {
+            return;
+        }
+        String line = o.toString();
+        synchronized (FILE_LOCK) {
+            if (eventsFile == null) return;
+            try {
+                if (eventsFile.length() > MAX_EVENTS_BYTES) {
+                    if (eventsOldFile.exists()) eventsOldFile.delete();
+                    eventsFile.renameTo(eventsOldFile);
+                }
+                try (FileOutputStream out = new FileOutputStream(eventsFile, true)) {
+                    out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    /**
+     * v1.6.4: reads structured events. Since v1.6.8 the previous rotated segment
+     * (events.old.jsonl) is returned before the current one, so events are not lost at rotation.
+     */
+    static String readEvents() {
+        synchronized (FILE_LOCK) {
+            try {
+                String old = readTextFile(eventsOldFile);
+                String cur = readTextFile(eventsFile);
+                if (old.isEmpty() && cur.isEmpty()) return "";
+                StringBuilder sb = new StringBuilder(old.length() + cur.length());
+                appendSegment(sb, old);
+                appendSegment(sb, cur);
+                return sb.toString();
+            } catch (Throwable t) {
+                return "";
+            }
+        }
     }
 
     static void e(String tag, String msg, Throwable t) {
@@ -227,27 +351,47 @@ final class DiagLog {
         flushPending(800);
         synchronized (FILE_LOCK) {
             try {
-                if (!logFile.exists()) return t("(暂无日志)");
-                long len = logFile.length();
-                long skip = Math.max(0, len - MAX_BYTES);
-                try (FileInputStream in = new FileInputStream(logFile)) {
-                    long skipped = 0;
-                    while (skipped < skip) {
-                        long n = in.skip(skip - skipped);
-                        if (n <= 0) break;
-                        skipped += n;
-                    }
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[16 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
-                    String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                    if (skip > 0) text = t("(仅显示最近日志；更早内容已滚动)\n") + text;
-                    return sanitizeForDisplay(text);
-                }
+                boolean any = (oldFile != null && oldFile.exists()) || logFile.exists();
+                if (!any) return t("(暂无日志)");
+                String old = readTextFile(oldFile);
+                String cur = readTextFile(logFile);
+                StringBuilder sb = new StringBuilder(old.length() + cur.length());
+                appendSegment(sb, old);
+                appendSegment(sb, cur);
+                return sanitizeForDisplay(sb.toString());
             } catch (Throwable t) {
                 return t("(读取日志失败: ") + t + ")";
             }
+        }
+    }
+
+    private static String readTextFile(File f) throws IOException {
+        if (f == null || !f.exists()) return "";
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.min(f.length(), 8L * 1024 * 1024));
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void appendSegment(StringBuilder sb, String text) {
+        if (text == null || text.isEmpty()) return;
+        if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
+        sb.append(text);
+    }
+
+    private static long lengthOf(File f) {
+        return f != null && f.exists() ? f.length() : 0L;
+    }
+
+    /** v1.6.8: retention sizes included in the report so rotation is visible after the fact. */
+    static String storageSummary() {
+        synchronized (FILE_LOCK) {
+            return "log=" + lengthOf(logFile) + "B, oldLog=" + lengthOf(oldFile)
+                    + "B, events=" + lengthOf(eventsFile) + "B, oldEvents=" + lengthOf(eventsOldFile)
+                    + "B (per-log-segment limit " + MAX_BYTES + "B)";
         }
     }
 
@@ -280,6 +424,10 @@ final class DiagLog {
                     }
                 }
                 if (oldFile != null && oldFile.exists()) oldFile.delete();
+                if (eventsFile != null) {
+                    try (FileOutputStream out = new FileOutputStream(eventsFile, false)) { }
+                }
+                if (eventsOldFile != null && eventsOldFile.exists()) eventsOldFile.delete();
             } catch (Throwable ignored) { }
         }
         try { Log.println(Log.INFO, TAG, t("[diag] 日志已清空")); } catch (Throwable ignored) { }
@@ -337,7 +485,11 @@ final class DiagLog {
      * application log. Device identifiers are included (the user explicitly downloads this to report a problem);
      * transcript text, audio, files, location and contacts are not.
      */
-    static String buildDiagnosticReport(Context context, String pageSnapshot, String appState, String log) {
+    static String buildDiagnosticReport(Context context, String pageSnapshot, String appState, String log, String events) {
+        return buildDiagnosticReport(context, pageSnapshot, appState, log, events, false);
+    }
+
+    static String buildDiagnosticReport(Context context, String pageSnapshot, String appState, String log, String events, boolean redact) {
         StringBuilder sb = new StringBuilder(64 * 1024);
         sb.append("TinyASR Android diagnostic bundle\n");
         sb.append("Generated: ").append(formatNow()).append("\n");
@@ -347,11 +499,18 @@ final class DiagLog {
             version = pi.versionName + " (" + pi.versionCode + ")";
         } catch (Throwable ignored) { }
         sb.append("App: ").append(version).append(" package=").append(context.getPackageName()).append("\n");
-        sb.append("Device: ").append(Build.MANUFACTURER).append(" / ").append(Build.BRAND)
-                .append(" / ").append(Build.MODEL).append("\n");
-        sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT)
-                .append("), display=").append(Build.DISPLAY).append("\n");
-        sb.append("Fingerprint: ").append(Build.FINGERPRINT).append("\n");
+        if (redact) {
+            sb.append("Redaction: enabled (device identifiers, system properties, paths and filenames hidden)\n");
+            sb.append("Device: <redacted>\n");
+            sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+            sb.append("Fingerprint: <redacted>\n");
+        } else {
+            sb.append("Device: ").append(Build.MANUFACTURER).append(" / ").append(Build.BRAND)
+                    .append(" / ").append(Build.MODEL).append("\n");
+            sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT)
+                    .append("), display=").append(Build.DISPLAY).append("\n");
+            sb.append("Fingerprint: ").append(Build.FINGERPRINT).append("\n");
+        }
         try {
             PackageInfo wp = WebView.getCurrentWebViewPackage();
             if (wp != null) {
@@ -378,9 +537,14 @@ final class DiagLog {
             }
         } catch (Throwable ignored) { }
         sb.append("App state: ").append(appState == null ? "" : appState).append("\n");
+        sb.append("Log retention: ").append(storageSummary()).append("\n");
+        String page = pageSnapshot == null || pageSnapshot.trim().isEmpty() ? "{}" : pageSnapshot;
         sb.append("\n===== Page diagnostic (JSON; state/counts/error text only, no transcript text) =====\n");
-        sb.append(pageSnapshot == null || pageSnapshot.trim().isEmpty() ? "{}" : pageSnapshot).append("\n");
-        sb.append("\n===== Application log =====\n").append(log == null ? "" : log).append("\n");
+        sb.append(redact ? DiagnosticRedactor.redact(page) : page).append("\n");
+        String logText = log == null ? "" : log;
+        sb.append("\n===== Application log =====\n").append(redact ? DiagnosticRedactor.redact(logText) : logText).append("\n");
+        sb.append("\n===== Structured events (JSON lines; also in events.jsonl) =====\n")
+                .append(events == null ? "" : events).append("\n");
         return sb.toString();
     }
 
@@ -390,12 +554,14 @@ final class DiagLog {
      * Must be called off the main thread.
      */
     static String exportDiagnostics(Context context, String pageSnapshot, String appState) {
-        String log = readAll();
+        return exportDiagnostics(context, pageSnapshot, appState, false);
+    }
+
+    static String exportDiagnostics(Context context, String pageSnapshot, String appState, boolean redact) {
+        log("INFO", "diag", "diagnostic export requested; redacted=" + redact);
         byte[] data;
         try {
-            String report = buildDiagnosticReport(context, pageSnapshot, appState, log);
-            String page = pageSnapshot == null || pageSnapshot.trim().isEmpty() ? "{}" : pageSnapshot;
-            data = DiagnosticPack.buildZip(report, page, log);
+            data = buildDiagnosticZip(context, pageSnapshot, appState, redact);
         } catch (Throwable t) {
             log("ERROR", "diag", "diagnostic pack build failed: " + t);
             return t("生成诊断包失败：") + t;
@@ -433,8 +599,45 @@ final class DiagLog {
         }
     }
 
+    /** v1.6.3: assembles the diagnostic ZIP bytes from the current log, page snapshot and app state. */
+    static byte[] buildDiagnosticZip(Context context, String pageSnapshot, String appState) throws Exception {
+        return buildDiagnosticZip(context, pageSnapshot, appState, false);
+    }
+
+    static byte[] buildDiagnosticZip(Context context, String pageSnapshot, String appState, boolean redact) throws Exception {
+        String log = readAll();
+        String events = readEvents();
+        String page = pageSnapshot == null || pageSnapshot.trim().isEmpty() ? "{}" : pageSnapshot;
+        String report = buildDiagnosticReport(context, page, appState, log, events, redact);
+        String logOut = redact ? DiagnosticRedactor.redact(log) : log;
+        String pageOut = redact ? DiagnosticRedactor.redact(page) : page;
+        return DiagnosticPack.buildZip(report, pageOut, logOut, events);
+    }
+
+    /**
+     * v1.6.3: writes a diagnostic ZIP to {@code cache/diagnostics/} for the system share sheet. The read-only
+     * content URI is created by {@link RecordingProvider#diagnosticUriFor}. Must be called off the main thread.
+     */
+    static File writeDiagnosticShareFile(Context context, String pageSnapshot, String appState) throws Exception {
+        return writeDiagnosticShareFile(context, pageSnapshot, appState, false);
+    }
+
+    static File writeDiagnosticShareFile(Context context, String pageSnapshot, String appState, boolean redact) throws Exception {
+        byte[] data = buildDiagnosticZip(context, pageSnapshot, appState, redact);
+        File dir = RecordingProvider.diagnosticDir(context);
+        File f = new File(dir, "tinyasr-diagnostics-share-" + formatFileNow() + ".zip");
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write(data);
+        }
+        return f;
+    }
+
     private static String formatNow() {
         synchronized (TS) { return TS.format(new Date()); }
+    }
+
+    private static String formatTs(long millis) {
+        synchronized (TS) { return TS.format(new Date(millis)); }
     }
 
     private static String formatFileNow() {

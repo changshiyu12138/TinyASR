@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 package com.tinyasr.mobile;
 
 import static com.tinyasr.mobile.UiText.t;
@@ -11,6 +13,7 @@ import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.ComponentCallbacks2;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -33,12 +36,14 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.method.ScrollingMovementMethod;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -59,6 +64,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -142,6 +148,8 @@ public class MainActivity extends Activity {
     private final java.util.List<SubtitleFormatter.Segment> playerSegments = new ArrayList<>();
     /** True while the bundled local page is the trusted document (set when START_URL is served). */
     private volatile boolean trustedPage = false;
+    /** v1.6.4: only the first page-ready report of this process becomes a startup phase event. */
+    private boolean pageReadyEventLogged = false;
     private volatile boolean recordingActive = false;
     private boolean stoppedInBackground = false;
 
@@ -287,6 +295,12 @@ public class MainActivity extends Activity {
         Button btnModels = findViewById(R.id.btn_models);
         Button btnTimeline = findViewById(R.id.btn_timeline);
         Button btnLogs = findViewById(R.id.btn_logs);
+        // v1.6.3: keep labels readable and touch targets >= 48dp at large font scales without truncation.
+        setupButtonText(btnCopy, 10, 14, 2);
+        setupButtonText(btnEdit, 10, 14, 2);
+        setupButtonText(btnTimeline, 10, 14, 2);
+        setupButtonText(btnModels, 10, 14, 2);
+        setupButtonText(btnLogs, 9, 13, 1);
         assetServer = new WebAssetServer(this);
         recordings = new RecordingStore(this);
 
@@ -871,6 +885,12 @@ public class MainActivity extends Activity {
             DiagLog.i("bg", "POST_NOTIFICATIONS granted=" + granted);
             if (!granted) {
                 toast(t("未允许通知：后台录音仍在进行，但状态栏不会显示停止按钮（可在系统设置开启通知）"));
+                new AlertDialog.Builder(this)
+                        .setTitle(t("通知权限未允许"))
+                        .setMessage(t("未允许通知时，下载/后台录音进度不会显示在状态栏；下载与录音本身仍会继续。可前往系统设置开启通知。"))
+                        .setPositiveButton(t("通知设置"), (d, w) -> openAppNotificationSettings())
+                        .setNegativeButton(t("取消"), null)
+                        .show();
             }
         }
     }
@@ -988,7 +1008,13 @@ public class MainActivity extends Activity {
                 clip.getDescription().setExtras(extras);
             } catch (Throwable ignored) { }
         }
-        cm.setPrimaryClip(clip);
+        try {
+            cm.setPrimaryClip(clip);
+        } catch (Throwable ex) {
+            DiagLog.e("ui", "clipboard copy failed", ex);
+            toast(t("复制失败"));
+            return;
+        }
         DiagLog.i("ui", "copied " + label + " to clipboard (" + text.length() + " chars)");
         toast(t("已复制") + label + t("（") + text.length() + t(" 字符）"));
     }
@@ -2820,7 +2846,7 @@ public class MainActivity extends Activity {
                 t("转写时间轴（复制带时间 / 导出 SRT、VTT）"),
                 t("录制与后台设置"),
                 t("识别上下文（热词 / 术语）") + (ctxSet ? t(" · 已设置") : ""),
-                t("诊断日志（查看 / 下载 / 复制）"),
+                t("诊断日志（搜索 / 筛选 / 下载 / 分享）"),
                 t("开源许可与声明"),
                 t("隐私政策"),
                 t("界面语言（跟随系统 / 简体中文 / English）")
@@ -2837,7 +2863,7 @@ public class MainActivity extends Activity {
                         case 5: showRecognitionContextDialog(); break;
                         case 6: showLogsDialog(); break;
                         case 7: showLicenseChooser(); break;
-                        case 8: showTextAssetDialog(t("隐私政策"), "licenses/PRIVACY.md"); break;
+        case 8: showTextAssetDialog(t("隐私政策"), docAsset("PRIVACY")); break;
                         case 9: showLanguageDialog(); break;
                         default: break;
                     }
@@ -3047,7 +3073,7 @@ public class MainActivity extends Activity {
                 + t("【模型与诊断】\n")
                 + t("• APK 不内置模型：按需下载 + 固定版本 + SHA-256 校验 + 缓存复用\n")
                 + t("• 下载管理：进度/取消/暂停/继续/断点续传、下载前剩余空间检查、仅 Wi‑Fi、缓存配额（v1.6.0）\n")
-                + t("• 模型缓存查看/清除、诊断日志查看/复制/保存/清空\n")
+                + t("• 模型缓存查看/清除、诊断日志搜索/筛选/复制/下载/分享/清空\n")
                 + t("• 开源许可、第三方组件通知、隐私政策、版本更新信息应用内可查");
         new AlertDialog.Builder(this)
                 .setTitle(t("功能清单"))
@@ -3092,21 +3118,34 @@ public class MainActivity extends Activity {
                 t("继续录音（前台服务 + 常驻通知，后台持续转写）")
         };
         int checked = AppSettings.BG_CONTINUE.equals(bgPolicy) ? 1 : 0;
+        final String[] items = {
+                (checked == 0 ? "✓ " : "   ") + labels[0],
+                (checked == 1 ? "✓ " : "   ") + labels[1],
+                t("通知权限：") + notificationPermissionStatusLabel() + t("（点按管理）"),
+                t("录音文件设置…")
+        };
         new AlertDialog.Builder(this)
-                .setTitle(t("切到后台时"))
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    String policy = which == 1 ? AppSettings.BG_CONTINUE : AppSettings.BG_STOP;
-                    saveBackgroundPolicy(policy);
-                    if (AppSettings.BG_CONTINUE.equals(policy)) {
-                        ensureNotificationPermission();
+                .setTitle(t("录制与后台设置"))
+                .setItems(items, (d, which) -> {
+                    if (which == 0 || which == 1) {
+                        String policy = which == 1 ? AppSettings.BG_CONTINUE : AppSettings.BG_STOP;
+                        saveBackgroundPolicy(policy);
+                        if (AppSettings.BG_CONTINUE.equals(policy)) {
+                            ensureNotificationPermission();
+                        } else {
+                            BackgroundRecordingService.stop(this);
+                        }
+                        toast(t("已设置：") + labels[which]);
+                        d.dismiss();
+                    } else if (which == 2) {
+                        d.dismiss();
+                        manageNotificationPermission();
                     } else {
-                        BackgroundRecordingService.stop(this);
+                        d.dismiss();
+                        showRecordingFileSettings();
                     }
-                    toast(t("已设置：") + labels[which]);
-                    d.dismiss();
                 })
-                .setNeutralButton(t("录音文件设置"), (d, w) -> showRecordingFileSettings())
-                .setNegativeButton(t("取消"), null)
+                .setNegativeButton(t("关闭"), null)
                 .show();
     }
 
@@ -3210,6 +3249,51 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** v1.6.3: human-readable notification permission state for the recording/background settings dialog. */
+    private String notificationPermissionStatusLabel() {
+        if (Build.VERSION.SDK_INT < 33) return t("无需授权（Android 12 及以下）");
+        try {
+            boolean granted = checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+            return granted ? t("已允许") : t("未允许");
+        } catch (Throwable t) {
+            return t("未知");
+        }
+    }
+
+    private void manageNotificationPermission() {
+        DiagLog.i("bg", "notification permission entry tapped; state=" + notificationPermissionStatusLabel());
+        if (Build.VERSION.SDK_INT < 33) {
+            toast(t("Android 12 及以下无需通知权限"));
+            return;
+        }
+        boolean granted = false;
+        try {
+            granted = checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) { }
+        if (granted) {
+            openAppNotificationSettings();
+        } else {
+            ensureNotificationPermission();
+        }
+    }
+
+    private void openAppNotificationSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(i);
+        } catch (Throwable t) {
+            DiagLog.w("bg", "app notification settings unavailable: " + t);
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Throwable t2) {
+                DiagLog.w("bg", "app details settings unavailable: " + t2);
+                toast(t("无法打开系统设置"));
+            }
+        }
+    }
+
     private void diagBackgroundBehaviorLog() {
         DiagLog.i("bg", "behavior doc: policy=" + bgPolicy
                 + ", recordingActive=" + recordingActive
@@ -3219,6 +3303,7 @@ public class MainActivity extends Activity {
 
     private void showLogsDialog() {
         DiagLog.i("ui", "diagnostics dialog opened");
+        final long openedAt = SystemClock.elapsedRealtime();
         final TextView tv = new TextView(this);
         tv.setTypeface(Typeface.MONOSPACE);
         tv.setTextSize(11f);
@@ -3233,78 +3318,270 @@ public class MainActivity extends Activity {
         sv.setFillViewport(true);
         sv.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        final EditText search = new EditText(this);
+        search.setHint(t("搜索日志：关键词，或 tag:page-status / level:error"));
+        search.setContentDescription(t("搜索诊断日志"));
+        search.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        search.setSingleLine(false);
+        search.setMaxLines(2);
+        search.setHorizontallyScrolling(false);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setTextSize(13f);
+        search.setTextColor(getColor(R.color.text));
+        search.setHintTextColor(getColor(R.color.muted));
+        search.setPadding(dp(10), dp(8), dp(10), dp(8));
+
+        final TextView count = new TextView(this);
+        count.setTextSize(11f);
+        count.setTextColor(getColor(R.color.muted));
+        count.setPadding(dp(2), dp(2), dp(2), dp(4));
+        count.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        count.setText(t("正在读取日志…"));
+
+        // v1.6.8: explicit refresh (the log is a snapshot while the dialog stays open, e.g. during recording).
+        final Button bRefresh = dialogButton(t("刷新"));
+        LinearLayout countRow = new LinearLayout(this);
+        countRow.setOrientation(LinearLayout.HORIZONTAL);
+        countRow.setGravity(Gravity.CENTER_VERTICAL);
+        countRow.addView(count, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        countRow.addView(bRefresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        int height = Math.min(dp(430), getResources().getDisplayMetrics().heightPixels * 58 / 100);
+        box.addView(search, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(countRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // v1.6.4: keep the log area usable in landscape / small screens while retaining 300dp in portrait.
+        int height = Math.min(dp(300), Math.max(dp(72), getResources().getDisplayMetrics().heightPixels - dp(360)));
         box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height));
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(6), dp(8), dp(6), dp(2));
         final Button bCopy = dialogButton(t("复制"));
         final Button bSave = dialogButton(t("下载诊断"));
+        final Button bShare = dialogButton(t("分享诊断"));
         final Button bClear = dialogButton(t("清空"));
         final Button bAbout = dialogButton(t("关于"));
         final Button bClose = dialogButton(t("关闭"));
-        for (Button b : new Button[]{bCopy, bSave, bClear, bAbout, bClose}) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            b.setTextSize(12f);
-            row.addView(b, lp);
-        }
-        box.addView(row);
+        box.addView(buttonRow(new Button[]{bCopy, bSave, bShare}));
+        box.addView(buttonRow(new Button[]{bClear, bAbout, bClose}));
 
+        final String[] shownLog = new String[]{""};
+        final LogFilter.Index[] index = new LogFilter.Index[]{LogFilter.index("")};
+        final int[] filterGen = new int[]{0};
+        final int[] loadGen = new int[]{0};
+        final int[] matchedState = new int[]{0, 0};
+        final boolean[] dialogOpen = new boolean[]{true};
+        final Runnable[] applyFilter = new Runnable[1];
+        final Runnable[] reload = new Runnable[1];
+        final Runnable[] debounce = new Runnable[1];
+
+        applyFilter[0] = () -> {
+            final String q = search.getText() == null ? "" : search.getText().toString();
+            final LogFilter.Index idx = index[0];
+            final int gen = ++filterGen[0];
+            ioExecutor.execute(() -> {
+                final long t0 = System.nanoTime();
+                final LogFilter.Result r = LogFilter.filter(idx, q);
+                final long ms = (System.nanoTime() - t0) / 1_000_000L;
+                final boolean filtered = !q.trim().isEmpty();
+                mainHandler.post(() -> {
+                    if (!dialogOpen[0] || isFinishing() || isDestroyed() || gen != filterGen[0]) return;
+                    matchedState[0] = r.matched;
+                    matchedState[1] = r.total;
+                    shownLog[0] = r.matched == 0 ? "" : r.text;
+                    if (r.total == 0) {
+                        tv.setText(t("暂无日志"));
+                        count.setText(t("暂无日志"));
+                    } else {
+                        tv.setText(r.matched == 0 ? t("没有匹配的日志。") : r.text);
+                        if (!filtered) count.setText(t("共 ") + r.total + t(" 条日志"));
+                        else count.setText(t("匹配 ") + r.matched + t(" / ") + r.total + t(" 条日志"));
+                    }
+                    if (filtered) {
+                        DiagLog.i("ui", "diagnostics filter applied; queryLen=" + q.length()
+                                + ", matched=" + r.matched + ", total=" + r.total + ", ms=" + ms);
+                    }
+                });
+            });
+        };
+
+        reload[0] = () -> {
+            if (!dialogOpen[0] || isFinishing() || isDestroyed()) return;
+            final int gen = ++loadGen[0];
+            filterGen[0]++;
+            count.setText(t("正在读取日志…"));
+            ioExecutor.execute(() -> {
+                final long t0 = System.nanoTime();
+                final String logs = DiagLog.readAll();
+                final LogFilter.Index parsed = LogFilter.index(logs);
+                final long ms = (System.nanoTime() - t0) / 1_000_000L;
+                mainHandler.post(() -> {
+                    if (!dialogOpen[0] || isFinishing() || isDestroyed() || gen != loadGen[0]) return;
+                    index[0] = parsed;
+                    DiagLog.i("ui", "diagnostics log loaded; chars=" + logs.length()
+                            + ", entries=" + parsed.size() + ", ms=" + ms);
+                    applyFilter[0].run();
+                });
+            });
+        };
+
+        debounce[0] = () -> applyFilter[0].run();
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count1, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count1) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (!dialogOpen[0]) return;
+                mainHandler.removeCallbacks(debounce[0]);
+                mainHandler.postDelayed(debounce[0], 150L);
+            }
+        });
+
+        final ScrollView page = new ScrollView(this);
+        page.setFillViewport(false);
+        page.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(t("诊断日志"))
-                .setView(box)
+                // v1.6.4: the outer scroll view keeps the action rows reachable at large fonts on short screens.
+                .setView(page)
                 .create();
 
-        // Initial load is done on the I/O executor; the UI thread only receives the finished string.
-        reloadLogsAsync(tv);
+        bRefresh.setOnClickListener(v -> {
+            DiagLog.i("ui", "diagnostics log refresh requested");
+            mainHandler.removeCallbacks(debounce[0]);
+            reload[0].run();
+        });
 
-        bCopy.setOnClickListener(v -> ioExecutor.execute(() -> {
-            final String cur = DiagLog.readAll();
-            mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                copyToClipboard(cur, t("诊断日志"));
-                tv.setText(cur);
-            });
-        }));
+        bCopy.setOnClickListener(v -> {
+            String cur = shownLog[0];
+            if (cur == null || cur.isEmpty()) {
+                DiagLog.i("ui", "diagnostics copy skipped; no visible log lines");
+                toast(t("没有可复制的日志"));
+                return;
+            }
+            String q = search.getText() == null ? "" : search.getText().toString();
+            DiagLog.i("ui", "diagnostics copy; filtered=" + !q.trim().isEmpty() + ", chars=" + cur.length());
+            copyToClipboard(cur, t("诊断日志"));
+        });
+
         bSave.setOnClickListener(v -> {
+            DiagLog.i("ui", "diagnostics download confirmation opened");
             // The diagnostic bundle contains device identifiers / system properties: tell the user before it leaves the app data dir.
-            new AlertDialog.Builder(this)
-                    .setTitle(t("下载诊断包？"))
-                    .setMessage(t("诊断包只用于排查问题，其中的内容包含：\n")
+            showDiagnosticConfirmDialog(t("下载诊断包？"),
+                    t("诊断包只用于排查问题，其中的内容包含：\n")
                             + t("• 设备厂商/型号、Android 版本、系统属性（如 EMUI/HarmonyOS）\n")
                             + t("• WebView 版本与 User-Agent、屏幕与内存信息\n")
                             + t("• 权限状态、麦克风尝试、模型下载与校验结果、错误信息\n")
                             + t("• 页面引擎状态（录音/音频统计、转写字数、恢复次数）与错误堆栈\n\n")
                             + t("不包含：转写正文、录音音频、文件内容、位置或联系人。\n\n")
-                            + t("保存后会写入“下载/TinyASR/”，请自行决定是否分享给他人。"))
-                    .setPositiveButton(t("下载"), (d, w) -> exportDiagnosticsAsync(tv))
-                    .setNegativeButton(t("取消"), null)
+                            + t("保存后会写入“下载/TinyASR/”，请自行决定是否分享给他人。"),
+                    t("下载"), redact -> exportDiagnosticsAsync(reload[0], redact));
+        });
+
+        bShare.setOnClickListener(v -> {
+            DiagLog.i("ui", "diagnostics share confirmation opened");
+            showDiagnosticConfirmDialog(t("分享诊断包？"),
+                    t("诊断包只用于排查问题，包含设备、WebView、页面引擎状态与日志，不含转写正文或音频。\n\n分享后会通过系统分享面板交给您选择的应用，请自行决定是否分享给他人。"),
+                    t("分享"), redact -> shareDiagnosticsAsync(redact));
+        });
+
+        bClear.setOnClickListener(v -> {
+            DiagLog.i("ui", "diagnostics clear confirmation opened");
+            new AlertDialog.Builder(this)
+                    .setTitle(t("清空诊断日志？"))
+                    .setMessage(t("将清空当前日志、滚动日志与结构化事件，且无法恢复。建议先下载诊断包保存需要的内容。"))
+                    .setPositiveButton(t("清空"), (d, w) -> {
+                        DiagLog.i("ui", "diagnostics clear confirmed");
+                        filterGen[0]++;
+                        loadGen[0]++;
+                        ioExecutor.execute(() -> {
+                            DiagLog.clear();
+                            DiagLog.i("diag", "log cleared by user");
+                            mainHandler.post(() -> {
+                                if (dialogOpen[0] && !isFinishing() && !isDestroyed()) reload[0].run();
+                            });
+                        });
+                    })
+                    .setNegativeButton(t("取消"), (d, w) -> DiagLog.i("ui", "diagnostics clear cancelled"))
                     .show();
         });
-        bClear.setOnClickListener(v -> ioExecutor.execute(() -> {
-            DiagLog.clear();
-            DiagLog.i("diag", "log cleared by user");
-            final String logs = DiagLog.readAll();
-            mainHandler.post(() -> {
-                if (!isFinishing() && !isDestroyed()) tv.setText(logs);
-            });
-        }));
+
         bAbout.setOnClickListener(v -> showAboutDialog());
         bClose.setOnClickListener(v -> dialog.dismiss());
 
+        dialog.setOnDismissListener(d -> {
+            dialogOpen[0] = false;
+            loadGen[0]++;
+            filterGen[0]++;
+            mainHandler.removeCallbacks(debounce[0]);
+            DiagLog.i("ui", "diagnostics dialog closed; durationMs=" + (SystemClock.elapsedRealtime() - openedAt)
+                    + "; filterActive=" + (search.getText() != null && !search.getText().toString().trim().isEmpty())
+                    + "; matched=" + matchedState[0] + "; total=" + matchedState[1]);
+        });
+
+        dialog.show();
+        reload[0].run();
+    }
+
+    /** v1.6.5: optional redaction checkbox shown in the diagnostic download/share confirmations. */
+    private CheckBox redactCheckBox() {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(t("脱敏导出（隐藏设备标识、系统属性及日志中的路径与文件名）"));
+        cb.setTextSize(13f);
+        cb.setTextColor(getColor(R.color.text));
+        cb.setPadding(dp(4), dp(6), dp(4), dp(2));
+        return cb;
+    }
+
+    private interface RedactCallback { void run(boolean redact); }
+
+    /**
+     * v1.6.5: scrollable confirmation dialog with the optional redaction checkbox and in-view action buttons,
+     * so long privacy text and both buttons stay reachable at 150%+ font and in landscape.
+     */
+    private void showDiagnosticConfirmDialog(String title, String message, String positiveLabel, final RedactCallback action) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView msg = new TextView(this);
+        msg.setText(message);
+        msg.setTextSize(13f);
+        msg.setTextColor(getColor(R.color.text));
+        msg.setPadding(dp(2), dp(2), dp(2), dp(2));
+        ScrollView msgScroll = new ScrollView(this);
+        msgScroll.setFillViewport(false);
+        msgScroll.addView(msg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int msgHeight = Math.min(dp(260), Math.max(dp(72), getResources().getDisplayMetrics().heightPixels - dp(340)));
+        box.addView(msgScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, msgHeight));
+        final CheckBox redact = redactCheckBox();
+        box.addView(redact, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final Button cancel = dialogButton(t("取消"));
+        final Button ok = dialogButton(positiveLabel);
+        box.addView(buttonRow(new Button[]{cancel, ok}));
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(box)
+                .create();
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        ok.setOnClickListener(v -> {
+            boolean checked = redact.isChecked();
+            dialog.dismiss();
+            action.run(checked);
+        });
         dialog.show();
     }
 
     /** v1.6.2: snapshot the live page state, then build and save the diagnostic ZIP off the main thread. */
-    private void exportDiagnosticsAsync(final TextView tv) {
+    private void exportDiagnosticsAsync(final Runnable afterExport, final boolean redact) {
         Toast.makeText(this, t("正在生成诊断包…"), Toast.LENGTH_SHORT).show();
         final String appState = diagnosticAppState();
+        withPageSnapshot(snapshot -> runDiagnosticExport(afterExport, appState, snapshot, redact));
+    }
+
+    private interface StringCallback {
+        void accept(String value);
+    }
+
+    /** v1.6.3: reads the page's privacy-safe diagnostic snapshot, or a note when the WebView is unavailable. */
+    private void withPageSnapshot(final StringCallback cb) {
         if (webView == null) {
-            runDiagnosticExport(tv, appState, "{}");
+            cb.accept("{\"note\":\"page diagnostic snapshot unavailable\"}");
             return;
         }
         webView.evaluateJavascript(
@@ -3314,19 +3591,57 @@ public class MainActivity extends Activity {
                     if (snapshot == null || snapshot.trim().isEmpty()) {
                         snapshot = "{\"note\":\"page diagnostic snapshot unavailable\"}";
                     }
-                    runDiagnosticExport(tv, appState, snapshot);
+                    cb.accept(snapshot);
                 });
     }
 
-    private void runDiagnosticExport(final TextView tv, final String appState, final String pageSnapshot) {
+    /** v1.6.3: writes a diagnostic ZIP to cache and opens the system share sheet (read-only provider URI). */
+    private void shareDiagnosticsAsync(final boolean redact) {
+        Toast.makeText(this, t("正在生成诊断包…"), Toast.LENGTH_SHORT).show();
+        final String appState = diagnosticAppState();
+        withPageSnapshot(snapshot -> ioExecutor.execute(() -> {
+            File file = null;
+            String error = null;
+            try {
+                file = DiagLog.writeDiagnosticShareFile(MainActivity.this, snapshot, appState, redact);
+            } catch (Throwable t) {
+                error = String.valueOf(t.getMessage());
+                DiagLog.e("diag", "diagnostic share file failed", t);
+            }
+            final File f = file;
+            final String err = error;
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (f == null) {
+                    Toast.makeText(this, t("生成诊断包失败：") + err, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try {
+                    Uri uri = RecordingProvider.diagnosticUriFor(this, f);
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("application/zip");
+                    i.putExtra(Intent.EXTRA_STREAM, uri);
+                    i.putExtra(Intent.EXTRA_SUBJECT, t("TinyASR 诊断包"));
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, t("分享诊断包")));
+                    DiagLog.i("diag", "diagnostic share chooser opened: " + f.getName() + " (" + f.length()
+                            + " bytes), redacted=" + redact);
+                } catch (Throwable ex) {
+                    DiagLog.w("diag", "diagnostic share failed: " + ex);
+                    Toast.makeText(this, t("分享诊断包失败：") + ex, Toast.LENGTH_LONG).show();
+                }
+            });
+        }));
+    }
+
+    private void runDiagnosticExport(final Runnable afterExport, final String appState, final String pageSnapshot, final boolean redact) {
         ioExecutor.execute(() -> {
-            final String msg = DiagLog.exportDiagnostics(MainActivity.this, pageSnapshot, appState);
-            DiagLog.i("diag", "diagnostic export result: " + msg);
-            final String logs = DiagLog.readAll();
+            final String msg = DiagLog.exportDiagnostics(MainActivity.this, pageSnapshot, appState, redact);
+            DiagLog.i("diag", "diagnostic export result; redacted=" + redact + ": " + msg);
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                if (tv != null) tv.setText(logs);
+                if (afterExport != null) afterExport.run();
             });
         });
     }
@@ -3355,18 +3670,9 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(t("识别引擎出错"))
                 .setMessage(msg)
-                .setPositiveButton(t("下载诊断包"), (d, w) -> exportDiagnosticsAsync(null))
+                .setPositiveButton(t("下载诊断包"), (d, w) -> exportDiagnosticsAsync(null, false))
                 .setNegativeButton(t("关闭"), null)
                 .show();
-    }
-
-    private void reloadLogsAsync(final TextView tv) {
-        ioExecutor.execute(() -> {
-            final String logs = DiagLog.readAll();
-            mainHandler.post(() -> {
-                if (!isFinishing() && !isDestroyed()) tv.setText(logs);
-            });
-        });
     }
 
     private String getAppVersionName() {
@@ -3393,7 +3699,7 @@ public class MainActivity extends Activity {
                 + WebAssetServer.HF_REVISION + t("）。\n")
                 + t("本应用对官方 Web 页面做了中文化、移动端样式、复制辅助、诊断转发与麦克风回退等修改，详见“开源许可 → 修改说明”。\n\n")
                 + t("许可证：GPL-3.0-or-later（本应用与分发的 TinyASR 引擎/模型均适用）。如向他人分发本 APK，请同时提供对应源码或书面源码获取方式；源码与构建脚本位于项目目录，可随安装包附上或公开发布。\n\n")
-                + t("隐私：语音识别与转写在本机完成，音频与转写内容不上传服务器；仅首次使用/下载新语言包时访问 huggingface.co、hf-mirror.com 等官方模型源。诊断日志与诊断包只保存在本机，只有您主动点“下载/复制”才会离开设备；包含设备型号、系统属性、WebView 版本、页面引擎状态与错误信息，不包含转写正文。\n\n")
+                + t("隐私：语音识别与转写在本机完成，音频与转写内容不上传服务器；仅首次使用/下载新语言包时访问 huggingface.co、hf-mirror.com 等官方模型源。诊断日志与诊断包只保存在本机，只有您主动点“下载/复制/分享”才会离开设备；包含设备型号、系统属性、WebView 版本、页面引擎状态与错误信息，不包含转写正文。\n\n")
                 + t("第三方组件：Silero VAD（MIT）、Whisper-tiny encoder（MIT，tinylid 基础）、YODAS v3 数据集（CC BY 3.0）等，详见“开源许可与声明 → 第三方通知”。\n\n")
                 + t("版本更新：点击下方“版本更新信息”查看当前版本说明与历史版本更新内容。");
         new AlertDialog.Builder(this)
@@ -3408,7 +3714,12 @@ public class MainActivity extends Activity {
     /** Version update notes (current version + changelog), bundled as assets/licenses/CHANGELOG.md. */
     private void showChangelogDialog() {
         DiagLog.i("ui", "changelog dialog opened");
-        showTextAssetDialog(t("版本更新信息 · 当前 ") + getAppVersionName(), "licenses/CHANGELOG.md");
+        showTextAssetDialog(t("版本更新信息 · 当前 ") + getAppVersionName(), docAsset("CHANGELOG"));
+    }
+
+    /** v1.6.4: the English UI opens bundled English copies; the Chinese UI keeps the Chinese documents. */
+    private String docAsset(String baseName) {
+        return UiText.isEnglish() ? "licenses/" + baseName + "_en.md" : "licenses/" + baseName + ".md";
     }
 
     private void showLicenseChooser() {
@@ -3422,8 +3733,8 @@ public class MainActivity extends Activity {
                 }, (d, which) -> {
                     if (which == 0) showTextAssetDialog(t("GPL-3.0 许可证"), "licenses/tinyasr-LICENSE.txt");
                     else if (which == 1) showTextAssetDialog(t("第三方组件通知"), "licenses/THIRD_PARTY_NOTICES.md");
-                    else if (which == 2) showTextAssetDialog(t("修改说明"), "licenses/CHANGES.md");
-                    else showTextAssetDialog(t("隐私政策"), "licenses/PRIVACY.md");
+                    else if (which == 2) showTextAssetDialog(t("修改说明"), docAsset("CHANGES"));
+                    else showTextAssetDialog(t("隐私政策"), docAsset("PRIVACY"));
                 })
                 .setNegativeButton(t("关闭"), null)
                 .show();
@@ -3473,14 +3784,37 @@ public class MainActivity extends Activity {
     private Button dialogButton(String text) {
         Button b = new Button(this);
         b.setText(text);
-        b.setTextSize(13f);
         b.setTextColor(getColor(R.color.text));
         b.setAllCaps(false);
         b.setMinWidth(0);
-        b.setMinHeight(0);
         b.setPadding(dp(2), dp(6), dp(2), dp(6));
         b.setBackgroundResource(R.drawable.bg_btn);
+        setupButtonText(b, 9, 13, 2);
         return b;
+    }
+
+    /** v1.6.3: a row of equally weighted dialog buttons (used as two rows in the diagnostics dialog at large fonts). */
+    private LinearLayout buttonRow(Button[] buttons) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(6), dp(4), dp(6), dp(2));
+        for (Button b : buttons) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            row.addView(b, lp);
+        }
+        return row;
+    }
+
+    /** v1.6.3: buttons stay >= 48dp tall and auto-size (up to maxLines) when the user scales the font to 200%. */
+    private void setupButtonText(Button b, int minSp, int maxSp, int maxLines) {
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, maxSp);
+        b.setMaxLines(maxLines);
+        b.setHorizontallyScrolling(false);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(48));
+        b.setMinWidth(0);
+        b.setAutoSizeTextTypeUniformWithConfiguration(minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
     }
 
     private int dp(int v) {
@@ -3504,7 +3838,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void log(String level, String tag, String message) {
             if (!trusted("log")) return;
-            DiagLog.fromJs(level, tag, message);
+            final String lv = isPageStatusFailure(tag, message) ? "ERROR" : level;
+            DiagLog.fromJs(lv, tag, message);
+            // v1.6.4: page-ready marks the end of startup; the event's sinceInitMs is the startup duration.
+            if (!pageReadyEventLogged && "page-status".equals(tag) && message != null
+                    && (message.startsWith("\u51c6\u5907\u5c31\u7eea") || message.startsWith("Ready"))) {
+                pageReadyEventLogged = true;
+                DiagLog.event("phase", "app", "{\"phase\":\"page_ready\"}");
+            }
             // v1.6.0: the first model download is a good moment to ask for notification permission so the
             // foreground-service progress notification can be shown on Android 13+.
             if (!downloadNotifPrompted && message != null && message.startsWith(t("正在下载"))
@@ -3520,10 +3861,26 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** v1.6.8: page engine/startup errors used to reach the file as INFO [page-status]; make them grep-able. */
+        private boolean isPageStatusFailure(String tag, String message) {
+            if (!"page-status".equals(tag) || message == null) return false;
+            return message.startsWith(t("出错：")) || message.startsWith("Error: ")
+                    || message.startsWith(t("启动失败")) || message.startsWith(t("模型下载失败"));
+        }
+
         /**
          * v1.6.2: the page now stops recording and releases the microphone on an engine failure, then reports it
          * here so the user gets an actionable summary and a one-tap diagnostic bundle download.
          */
+        @JavascriptInterface
+        public void event(String kind, String fieldsJson) {
+            if (!trusted("event")) return;
+            String k = kind == null || kind.isEmpty() ? "event" : kind;
+            if (k.length() > 32) k = k.substring(0, 32);
+            if (fieldsJson != null && fieldsJson.length() > 4000) fieldsJson = fieldsJson.substring(0, 4000);
+            DiagLog.event(k, "page", fieldsJson);
+        }
+
         @JavascriptInterface
         public void onEngineError(final String message, final boolean wasRecording) {
             if (!trusted("onEngineError")) return;
@@ -3700,7 +4057,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        DiagLog.i("app", "MainActivity.onDestroy");
+        DiagLog.i("app", "MainActivity.onDestroy (finishing=" + isFinishing() + ")");
         retranscribing = false;
         if (retranscriptionProgress != null) {
             try { retranscriptionProgress.dismiss(); } catch (Throwable ignored) { }
@@ -3723,6 +4080,21 @@ public class MainActivity extends Activity {
             webView.destroy();
             webView = null;
         }
+        if (isFinishing()) DiagLog.markCleanExit();
         super.onDestroy();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            DiagLog.i("lifecycle", "onTrimMemory level=" + level);
+        }
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        DiagLog.w("lifecycle", "onLowMemory");
     }
 }

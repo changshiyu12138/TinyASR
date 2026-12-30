@@ -1,4 +1,411 @@
-# TinyASR Android 构建与验证记录（当前 v1.6.2）
+# TinyASR Android 构建与验证记录（当前 v1.6.8）
+
+## v1.6.8 验证摘要（2026-12-30｜日志保存与检索优化）
+
+最终 APK：`1,030,871` 字节，SHA-256 `6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290`（versionCode 21，versionName 1.6.8，证书指纹同 1.1.x，可覆盖升级并保留数据）。权限保持 **7 项**；APK **36 条目**；Java **20 类 / 9,043 行**（`MainActivity` 4,100、`DiagLog` 646、`LogFilter` 174、`UiText` 585 行）；模型清单、两个 WASM、中英文页面与 v1.6.7 相同；`UiText` 映射 528 条。`dist/TinyASR-Android-1.6.7.apk`、`dist/TinyASR-Android-1.6.7.apk.idsig` 归档到 `dist/old/`，旧版源码包与发布清单移出 `dist/`。当前源码包 `dist/TinyASR-Android-1.6.8-source.zip`（156 条目）与发布清单 `dist/TinyASR-Android-1.6.8-release.json` 的大小与 SHA-256 记录在发布清单中（不写入包内文档，避免自引用）。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出（时间/字数类数值随运行略有波动）：
+
+```
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=50 failed=0
+LogFilterTest: passed=31 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+RELEASE_ARTIFACT_TESTS_OK passed=51
+SPDX_OK files=50 license=GPL-3.0-or-later
+SOURCE_PACKAGE_OK file=dist/TinyASR-Android-1.6.8-source.zip ... entries=156
+RELEASE_MANIFEST_OK file=dist/TinyASR-Android-1.6.8-release.json ...
+  build\app-unsigned.apk: identical
+  build\app-with-dex.apk: identical
+  build\app-aligned.apk: identical
+  build\dex\classes.dex: identical
+  dist\TinyASR-Android-1.6.8.apk: identical
+REPRODUCIBLE_OK
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.8.apk size=1030871 sha256=6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290 entries=36
+CI_OK version=1.6.8 (21) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.8.apk size=1030871 sha256=6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290 e2e=ok repro=identical release=ok
+```
+
+- **发布门禁共 6 步**：1) 页面补丁契约；2) JVM **224 项** + 模型清单；3) Chrome E2E；4) 签名构建（`-CheckRepro` 构建两次）；5) APK 静态校验；6) 发布产物（`test_release_artifacts.py` + `release_artifacts.py`）。步骤与 v1.6.7 相同，无新增门禁参数。
+- **JVM：224 项**（较 v1.6.7 +10）：重采样 9 / 续传决策 23 / 配额淘汰 8 / 录音命名 30 / 字幕 40 / `DiagnosticPackTest` 50 / **`LogFilterTest` 31（21→31）** / `UiTextTest` 33；`MANIFEST_CHECK_OK`（41 文件，revision `fd84d0d9…f056`）。新增 10 项覆盖 `LogFilter.Index` 复用、真实 `page-status` 错误形态、大小写/标签/级别、CRLF、空/null、2000 条大日志检索等。
+- **页面/i18n 契约**：中文页 108,508 字节 / `d244edd6…`（**62 必需 + 11 禁止**），英文页 108,188 字节 / `f8630f88…`（**23 必需**、无 CJK）；页面与英文替换 97 条均未改。原生映射 524→**528 条**（520 中文文案 + 8 标点辅助），新增“出错：”“复制失败”“刷新”“清空诊断日志？”及清空确认文案，移除旧 `tag:engine` 搜索提示与“(仅显示最近日志；更早内容已滚动)”；`gen_ui_text.py` 重建 `UiText.java`（585 行）与仓库一致，`test_web_patch.py --skip-node` 通过（`PATCH_TEST_OK`）。
+- **SPDX 与发布工具**：**50 个**自有 `.java`/`.py`/`.ps1` 文件全部通过；发布工具单测 **51 项**通过（工具未改）。
+- **源码包**：156 条目（Android 工程 + 已应用 v1.6.2/v1.6.6 补丁的上游源码快照 + `SOURCE-README.md` + `SOURCE-MANIFEST.sha256`）；内部两次生成字节一致；固定时间戳/排序/权限；`SOURCE-MANIFEST.sha256` 校验全部 155 个其他条目；发布清单写入后重新读取校验通过。
+- **E2E**：`E2E_OK`；4 个虚拟麦克风实时用例（3 个语言检测 + 1 个连续中文提交）与文件/页面/恢复/上下文等既有用例全部通过。本版未改页面/WASM/模型。
+- **APK**：36 条目、7 项权限、20 个 Java 类、v2+v3 签名；`APK_CHECK_OK`；两次构建 5 个阶段全部 identical。大小由 1,022,679 增至 1,030,871 字节（+8,192），来源为日志功能代码/映射与随包更新文档、版本信息；页面、WASM、模型清单与权限未变。
+
+### B. 实现摘要
+
+- **`LogFilter.Index`（检索性能）**：一次解析并缓存每条日志的小写文本与全文；`filter(Index, query)` 可对同一快照重复执行任意关键词/`tag:`/`level:` AND 查询，空查询直接返回全文；保留旧 `filter(String, String)` 兼容入口。索引构建与筛选均在后台线程，避免每次输入重新解析、重复小写化整份日志。
+- **日志保留与合并（保存）**：`DiagLog.MAX_BYTES` 由 1.5 MiB 提高到 **2 MiB**；`readAll()` 按旧段在前、当前段在后合并 `tinyasr.old.log` + `tinyasr.log`（按换行拼接，不再按字节截断）；`readEvents()` 同样合并 `events.old.jsonl` + `events.jsonl`（事件单段上限仍 1 MiB）。诊断包结构保持 **4 条目**（`report.txt`、`page-diagnostic.json`、`tinyasr.log`、`events.jsonl`），后两者含合并历史；`clear()` 清空/删除当前与旧段日志及事件。`report.txt` 在 `App state:` 后新增 `Log retention: log=…B, oldLog=…B, events=…B, oldEvents=…B (per-log-segment limit 2097152B)`。
+- **错误级别与提示**：`NativeBridge.log()` 对 `tag=page-status` 且消息为本地化“出错：”/`Error: `、“启动失败”或“模型下载失败”开头的日志，改以 `ERROR` 经既有 `DiagLog.fromJs` 限频写入（JS 其他级别不变）；搜索提示改为实际存在的 `tag:page-status / level:error`。JVM 与模拟器验证 `level:error tag:page-status` 可检索。页面 JS/WASM 未改。
+- **日志对话框（检索与操作一致性）**：`showLogsDialog()` 重写——输入 150 ms 防抖后在 `ioExecutor` 用可复用索引筛选，以 `filterGen`/`loadGen` 拦截过期结果；计数行改为“计数 + **刷新**”横向布局，刷新重读日志、重建索引并按当前搜索词重新筛选；导出回调改为 `exportDiagnosticsAsync(Runnable afterExport, boolean redact)`，下载/分享完成后重载并保持当前筛选（不再用完整日志覆盖显示却不更新计数/复制缓冲）；清空新增二次确认 AlertDialog，取消不删、确认后重载；复制捕获 `setPrimaryClip` 失败、记录错误并提示；`NativeBridge` 引擎错误弹窗的导出保持非脱敏直接导出。
+- **操作留痕**：记录对话框打开/关闭（关闭含持续时间、是否筛选、匹配/总数）、刷新、加载（字符数/条数/耗时）、筛选（仅 `queryLen`/`matched`/`total`/耗时，不记录搜索原文）、离开筛选状态、复制（`filtered`/`chars`；空则跳过）、下载/分享确认框打开、清空确认打开/取消/确认、导出请求/结果与导出后刷新。
+- **退出与生命周期**：`DiagLog.init()` 用 `processStartLogged` 确保每个真实进程只记一次 `===== app process start =====`，同进程 Activity 重建不再重复；新增 SharedPreferences `diag_state.clean_exit_ms`，`MainActivity.onDestroy()` 记录 `finishing=…` 且仅在 `isFinishing()` 时 `markCleanExit()`；新进程 `init()` 检查并报告 `previous exit marker: clean onDestroy at …` 或 `absent (first run, force-stop, system kill, or abnormal exit)`，并清除旧标记；`onTrimMemory(level≥UI_HIDDEN)` 记 `lifecycle` INFO、`onLowMemory()` 记 WARN。
+- **版本与映射**：`build-apk.ps1` 默认版本 1.6.8 / 21；`ui_i18n_en.json` 528 条；`UiText.java` 重建为 585 行；`CHANGELOG`/`CHANGES` 增 v1.6.8 说明（随包文档已同步 `assets/licenses`）。
+
+### C. 模拟器实测（Android 15 / API 35 ATD，WebView 124.0.6367.219，1080×1920）
+
+模拟器安装的是 **versionCode 21 的代码定稿构建**（更新随包版本文档前的构建；代码与最终一致，最终 CI 重新构建的 APK 为上述 1,030,871 字节）。使用真实 UI 操作并对照 logcat 与导出 ZIP：
+
+1. **打开与提示**：菜单标题 `Menu · 1.6.8 (21)` → `Diagnostic log`；对话框显示 `Total 509 entries`、新提示 `Search log: keyword, or tag:page-status / level:error`，计数行右侧出现 **Refresh**，Copy/Download/Share/Clear/About/Close 均可见可点。
+2. **筛选与复制**：输入 `tag:page-status` → `Matched 37 / 509 entries`（logcat `diagnostics filter applied; queryLen=15, matched=37, total=509, ms=1`）；点 Copy → `diagnostics copy; filtered=true, chars=3721`、`copied Diagnostic log to clipboard (3721 chars)`。
+3. **刷新保留筛选**：点 Refresh → `Matched 37 / 514 entries`；`diagnostics log refresh requested`、`diagnostics log loaded; chars=56633, entries=514, ms=19`、`diagnostics filter applied; queryLen=15, matched=37, total=514, ms=2`。
+4. **导出与状态一致**：Download 确认框（含脱敏复选项）→ 导出 `tinyasr-diagnostics-20261230-091120.zip` **16,236 字节、4 条目**：`events.jsonl` 10,310 / `page-diagnostic.json` 988 / `report.txt` 69,649 / `tinyasr.log` 57,407 字节。`report.txt` 含 `App: 1.6.8 (21)` 与 `Log retention: log=57407B, oldLog=0B, events=10310B, oldEvents=0B (per-log-segment limit 2097152B)`。导出后界面仍为 `tag:page-status`，计数 `Matched 37 / 520 entries`（自动重载并保持筛选；`log loaded; chars=57249, entries=520, ms=7`，筛选 `ms=0`）。
+5. **清空确认**：点 Clear → `Clear diagnostic log?` 说明“清空当前日志、滚动日志与结构化事件且无法恢复”；第一次点 CANCEL → `diagnostics clear cancelled`，日志保留；再次点 Clear → CLEAR → `diagnostics clear confirmed`、`[diag] log cleared`、`log cleared by user`，刷新后 `Matched 0 / 2 entries`、日志区 `No matching log entries.`（搜索词保留）。
+6. **关闭留痕**：Close 后 logcat `diagnostics dialog closed; durationMs=111045; filterActive=true; matched=0; total=2`。
+7. **干净退出标记**：Back 结束 Activity → `MainActivity.onDestroy (finishing=true)`、`clean exit marker saved (onDestroy)`；`am force-stop` 后冷启动新进程（PID 1631→2050）→ `[diag] ===== app process start =====`、`previous exit marker: clean onDestroy at 12-30 09:12:25.967`。
+8. **后台回收与异常退出**：Home 后 logcat `[lifecycle] onTrimMemory level=20`；`adb shell am kill com.tinyasr.mobile` 后重新启动（PID 2050→2153）→ `previous exit marker: absent (first run, force-stop, system kill, or abnormal exit)`，未误报 clean。
+9. **旧滚动段与旧事件合并**：以 root 写入 157 字节 `tinyasr.old.log`（含 `old-rotation-marker` 的 `[ERROR] [page-status]` 行）与 104 字节 `events.old.jsonl`（含 `old_event_marker`）后重启 → 打开日志 `Total 123 entries`；搜索 `rotation` → `Matched 1 / 123 entries`，日志区显示旧段 ERROR 行。再次导出 `tinyasr-diagnostics-20261230-091420.zip`：`events.jsonl` 2,564 / `page-diagnostic.json` 988 / `report.txt` 18,601 / `tinyasr.log` 14,102 字节；`report.txt` 的 `Log retention: log=13945B, oldLog=157B, events=2460B, oldEvents=104B (per-log-segment limit 2097152B)`；导出的 `events.jsonl` 含 `old_event_marker`、`tinyasr.log` 含旧 ERROR 行。
+10. **收尾**：`adb emu kill` 后 `adb devices` 为空，测试用临时 ZIP/UI dump/模拟器日志已清理。
+
+### D. 限制
+
+- **无实体真机**：以上仅为 Android 15 ATD 模拟器实测；v1.6.8 新增“刷新”按钮与较长搜索提示改变诊断对话框布局，150%/200% 字体、小屏、横屏和真实长日志滚动的表现仍需真机按 `DEVICE-VALIDATION.md` D-A2/D-A3 复验；62 项真机清单（含 v1.6.6 起连续中文长录音复验 D-E1）仍待执行。
+- **退出原因边界**：clean/absent 仅依据应用进程是否正常执行 `MainActivity.onDestroy(isFinishing)` 写入标记；`absent` 不能区分强制停止、系统杀进程、原生崩溃或 ANR，原生崩溃/ANR 堆栈仍需系统 logcat（应用日志无此能力）。
+- **保留边界**：日志仅保留当前段 + 上一滚动段（每段上限 2 MiB，approximate），事件保留当前 + 旧段（每段上限 1 MiB）；更早日志会被覆盖/删除。当前/旧段合并读取，不意味着无限历史。
+- **对话框快照**：日志对话框仍只在打开/刷新/操作后重载，不自动轮询；对话框打开期间的新日志需点 Refresh 才能看到；筛选日志不记录搜索原文（隐私取舍），因此不能从日志回放用户搜了什么。
+- **测试范围**：模拟器通过 `force-stop` 与 `am kill` 验证标记，未制造真实原生崩溃/ANR；大字体、真实长时滚动、跨语言标签搜索仅部分覆盖；未改识别引擎，长录音/WASM 行为未在本版重新实测。
+- **发布状态**：已纳入 v1.6.8 发布提交并推送至 `origin/main`；该提交汇总 v1.6.3–v1.6.8 的源码、文档与发布制品，v1.6.3–v1.6.7 未单独形成提交历史。
+
+## v1.6.7 验证摘要（2026-12-30｜发布工程与合规收尾）
+
+最终 APK：`1,022,679` 字节，SHA-256 `9bc4182d598b74cc62944f6a11e44a264987c60a53a98c62b0da6a2ef7739ae1`（versionCode 20，versionName 1.6.7，证书指纹同 1.1.x，可覆盖升级）。权限保持 **7 项**；APK **36 条目**；Java **20 类 / 8,809 行**（逻辑未改，每个 Java 源文件增加 2 行 SPDX 许可头/版权行）；模型清单、WASM、中英文页面与 v1.6.6 相同。新增源码包 `dist/TinyASR-Android-1.6.7-source.zip`（156 条目：Android 工程 + 已应用 v1.6.2/v1.6.6 补丁的上游引擎源码快照 + `SOURCE-README.md` + `SOURCE-MANIFEST.sha256`）与发布清单 `dist/TinyASR-Android-1.6.7-release.json`；二者的最终大小与 SHA-256 记录在发布清单中（不写入包内文档，避免自引用，以 `dist/TinyASR-Android-1.6.7-release.json` 为准）。`TinyASR-Android-1.6.6.apk` 归档到 `dist/old/`。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出（时间/字数类数值随运行略有波动）：
+
+```
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=50 failed=0
+LogFilterTest: passed=21 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+RELEASE_ARTIFACT_TESTS_OK passed=51
+SPDX_OK files=50 license=GPL-3.0-or-later
+SOURCE_PACKAGE_OK file=dist/TinyASR-Android-1.6.7-source.zip ... entries=156
+RELEASE_MANIFEST_OK file=dist/TinyASR-Android-1.6.7-release.json ...
+  build\app-unsigned.apk: identical
+  build\app-with-dex.apk: identical
+  build\app-aligned.apk: identical
+  build\dex\classes.dex: identical
+  dist\TinyASR-Android-1.6.7.apk: identical
+REPRODUCIBLE_OK
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.7.apk size=1022679 sha256=9bc4182d598b74cc62944f6a11e44a264987c60a53a98c62b0da6a2ef7739ae1 entries=36
+CI_OK version=1.6.7 (20) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.7.apk size=1022679 sha256=9bc4182d598b74cc62944f6a11e44a264987c60a53a98c62b0da6a2ef7739ae1 e2e=ok repro=identical release=ok
+```
+
+- **发布门禁共 6 步**：1) 页面补丁契约；2) JVM 214 项 + 模型清单；3) Chrome E2E；4) 签名构建（`-CheckRepro` 构建两次）；5) APK 静态校验；6) 发布产物（`test_release_artifacts.py` + `release_artifacts.py`）。新增参数 `-UpstreamDir`（默认同级 `tinyasr`）与 `-SkipReleaseArtifacts`。
+- JVM 维持 **214 项**（`DiagnosticPackTest` 50、`LogFilterTest` 21、`UiTextTest` 33 等）；新增发布工具单测 **`RELEASE_ARTIFACT_TESTS_OK passed=51`**（SPDX 缺失/位置、源码包内容与排除、确定性、内部清单篡改、发布清单篡改、CLI 等）。
+- SPDX：**50 个**自有 `.java`/`.py`/`.ps1` 文件全部通过（既有 48 个 + 本版新增 `tools/release_artifacts.py`、`tools/test_release_artifacts.py`）；重新运行 `python tools\gen_ui_text.py` 生成的 `UiText.java` 与仓库文件一致（524 条映射，581 行，含 2 行许可头）。
+- 源码包：内部两次生成字节一致；固定时间戳/排序/权限；`SOURCE-MANIFEST.sha256` 校验全部 155 个其他条目；源码包通过 `verify_source_zip`。发布清单写入后重新读取并与重新计算值比较通过。
+- E2E：4 个虚拟麦克风实时用例继续通过（3 个语言检测 + 1 个连续中文提交；连续中文用例约 23 秒时 `paragraphs=1`、`segments=5`）；文件/页面/恢复/上下文等既有用例全部通过。
+- APK：36 条目、7 项权限、20 个 Java 类、v2+v3 签名；`APK_CHECK_OK`；两次构建 5 个阶段全部 identical。APK 大小由 1,018,583 增至 1,022,679 字节，来源为随包许可/更新文档与版本信息的更新；Java 逻辑、页面与 WASM 未变。
+
+### B. 实现摘要
+
+- **SPDX 许可头（C-05）**：48 个既有自有源码（20 个 `app/src/main/java` 类、16 个 `tools/java-tests` 测试/桥接类、9 个 Python 工具、3 个 PowerShell 脚本）与 2 个新增工具统一加入 `SPDX-License-Identifier: GPL-3.0-or-later` 与 `Copyright (C) 2026 TinyASR Android contributors`；Java 在 `package` 前、Python 在 shebang 后、PowerShell 在 `#requires` 后；`tools/gen_ui_text.py` 的 `UiText.java` 模板同步。上游 TinyASR 文件未改。
+- **`tools/release_artifacts.py`**：白名单收集 Android 工程（`app/src`、`tools`、`docs`、根目录文档/构建脚本）与上游源码（`Cargo.toml`、`Cargo.lock`、`LICENSE`、`README.md`、`src`、`include`、`web`），跳过 `.git`、`__pycache__`、`node_modules`、`target`、`models` 与 `.pyc/.pyo`；包内生成 `SOURCE-README.md`（布局、构建命令、WASM 重建与路径敏感说明、许可证）与 `SOURCE-MANIFEST.sha256`。固定 1980-01-01 时间戳、固定权限、排序条目；内部两次生成要求 SHA-256 相同。发布清单字段：版本、APK/源码包文件/大小/SHA-256、两个 WASM、中英文页面、模型清单 revision/41 文件/哈希、上游基线 `39021c5…`、两个补丁哈希、SPDX 文件数与许可。
+- **`tools/test_release_artifacts.py`**：隔离临时目录中的 51 项断言，不依赖 Android SDK、网络或真实模型。
+- **`tools/ci.ps1`**：步骤编号由 5 步改为 6 步，新增第 6 步并扩展最终 `CI_OK` 输出（`release=ok`）；新增 `-UpstreamDir`、`-SkipReleaseArtifacts`。
+- 功能面未改：Java 业务逻辑、`prepare_web_assets.py` 生成页面、WASM 二进制、`model-manifest.json` 与权限均与 v1.6.6 相同；仅版本号（1.6.7 / 20）、随包文档与源码许可头变化。
+
+### C. 分项验证
+
+- `python tools\release_artifacts.py --check-spdx` → `SPDX_OK files=50 license=GPL-3.0-or-later`。
+- `python tools\test_release_artifacts.py` → `RELEASE_ARTIFACT_TESTS_OK passed=51`：覆盖 SPDX 干净/缺失/位置过晚、源码包白名单与排除项、固定时间戳/排序、两次生成一致、输入 mtime 不影响而内容影响哈希、内部清单篡改检测、发布清单字段/确定性/篡改检测/缺失 APK 报错与 CLI 路径。
+- 最终 CI 第 6 步输出 `SPDX_OK`、`SOURCE_PACKAGE_OK`（156 条目）、`RELEASE_MANIFEST_OK`；最终 APK 校验与 1.6.6 归档见 `APK_CHECK_OK`/§7。
+- 模拟器/真机：本版无新增界面或原生行为，未重新启动模拟器；v1.6.5 的模拟器实测记录与 v1.6.6 的主机 E2E 记录保留在对应历史摘要中。
+
+### D. 限制
+
+- **无实体设备**：v1.6.7 未新增真机可验证行为，62 项真机清单仍待执行；v1.6.6 连续中文实时提交仍需在 HUAWEI SGT-AL10 等实体设备上做长时间录音、后台/锁屏复验（D-E1）。
+- **源码包边界**：不含模型权重与签名密钥，不能离线重建出已签名 APK；WASM 内嵌本机源码路径，跨机器/不同检出路径重编的字节一致性未承诺（APK 使用包内既有 WASM）。源码包假设解压后 `tinyasr-android/` 与 `tinyasr/` 同级。
+- **未交付项**：托管 CI（如 GitHub Actions）、Linux/跨平台构建与 Lint/SAST、模拟器 smoke 脚本化、S-06 WebView 能力探测、F-11 离线包导入等仍在优化台账中；v1.6.7 交付时未单独 commit/push，相关改动已随 v1.6.8 发布提交推送。
+
+## v1.6.6 验证摘要（2026-12-29｜长录音连续语音实时提交修复）
+
+最终 APK：`1,018,583` 字节，SHA-256 `6fe3d1fae6b6a21903eb7f06b5831d5143de1b743555cf233d7e7f0393885354`（versionCode 19，versionName 1.6.6，证书指纹同 1.1.x，可覆盖升级）。权限保持 **7 项**；APK **36 条目**；Java **20 类 / 8,769 行**（本版未改 Java）；模型清单、中文/英文页面与 v1.6.5 相同；WASM 重编为 `tinyasr.wasm` **888,328 字节 / `6963555c6aaf2720409b1b76457e1f27f4788b3d2ac61b2b00aa480ce1a7cb7f`**、`tinyasr-relaxed.wasm` **884,414 字节 / `68450da63ff7145c1c41ec8846118ff53c1c1f94dc9559bf3693739e048e1650`**。`TinyASR-Android-1.6.5.apk` 归档到 `dist/old/`。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出：
+
+```
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=50 failed=0
+LogFilterTest: passed=21 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+[live-zh-in-en-locale] locale=en-US saved=None packs=['zh.tzf.gz'] first_pack_sec=2.04 chars=8 cjk=True
+[live-en-in-zh-locale] locale=zh-CN saved=None packs=['en-ru-uk.tzf.gz'] first_pack_sec=7.14 chars=97 cjk=False
+[live-saved-en-preload] locale=en-US saved=en packs=['en-ru-uk.tzf.gz'] first_pack_sec=1.04 chars=8 cjk=False
+[live-long-zh-commit] audio_s=22 chars=79 paragraphs=1 segments=5 elapsed=22.1s active=True error=''
+  build\app-unsigned.apk: identical
+  build\app-with-dex.apk: identical
+  build\app-aligned.apk: identical
+  build\dex\classes.dex: identical
+  dist\TinyASR-Android-1.6.6.apk: identical
+[CI 4/5] reproducibility: identical across two builds (REPRODUCIBLE_OK)
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.6.apk size=1018583 sha256=6fe3d1fae6b6a21903eb7f06b5831d5143de1b743555cf233d7e7f0393885354 entries=36
+CI_OK version=1.6.6 (19) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.6.apk size=1018583 sha256=6fe3d1fae6b6a21903eb7f06b5831d5143de1b743555cf233d7e7f0393885354 e2e=ok repro=identical
+```
+
+- **JVM：214 项断言**（与 v1.6.5 相同）：重采样 9 / 续传决策 23 / 配额淘汰 8 / 录音命名 30 / 字幕 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 21 / `UiTextTest` 33；`MANIFEST_CHECK_OK`（41 文件，revision `fd84d0d9…f056`）。
+- **页面/i18n 契约**：中文页 108,508 字节 / `d244edd6…`（**62 必需 + 11 禁止**），英文页 108,188 字节 / `f8630f88…`（**23 必需**、无 CJK）；英文替换 97 条、原生映射 524 条（516 中文文案 + 8 标点辅助）。本版未改页面、JS、原生界面与模型清单。
+- **Chrome E2E `E2E_OK`**：既有中英文文件转写、时间轴、自动滚动、`last-transcription`、`error`、识别上下文三路径、清空、诊断快照、模拟引擎错误恢复、英文页与 3 个虚拟麦克风语言检测用例继续通过；新增 `live-long-zh-commit` 连续中文实时提交回归：`audio_s=22` 时 `paragraphs=1`、`timelineSegments=5`、`chars=79`，录音仍 active 且无引擎错误（`elapsed=22.1s`）。旧 WASM 在同场景 130 秒仍为 0 段/0 commit。
+- **APK 静态校验与可复现**：`APK_CHECK_OK`（**36 条目**、**7 权限不变**、**20 类**、v2+v3 签名、`RecordingProvider`、`zipalign`、包内页面/模型清单/8 份文档与仓库逐字节一致、英文页与英文文档无 CJK、中英文 CHANGELOG 当前版本行匹配 1.6.6/19）；`REPRODUCIBLE_OK` 两次构建 5 阶段全部 identical。
+
+### B. 真机日志证据、根因与实现
+
+1. **真机诊断包（1.6.2，15）**：HUAWEI SGT-AL10 / Android 16（API 36）/ 华为 WebView 114.0.6.303；日志跨 1.2.1→1.6.2 多次装机，条目 12,010 行（11,969 INFO、41 WARN、0 ERROR）。直接症状出现在最新 18:22:30–18:51:53 的 1.6.2 会话：18:22:35.636 开始录音，18:22:57 进入后台前台服务继续，18:51:04 回前台，18:51:53 导出时 `recording.active=true`、`recording.seconds=1757`、`audioSeconds=1756`、`audioChunks=87301`；`page.engineBooted=true`、`engineDead=false`、`recoveryCount=0`、`lastError=""`，但 `transcript.chars=330`、`paragraphs=0`、`timelineSegments=0`。
+2. **旧版本致命错误**：同包内 1.5.1 于 14:10:42 出现 `RuntimeError: unreachable`（`capacity_overflow`，栈经 `tinyasr::pool::zeros → Layer::forward → model::run`），录音已持续 4 分 38 秒；14:18:28–30 又连续 5 次 `rust_oom`（`Session::frame → redecode → encode_audio → Embed::convnext → pool::zeros`），录音已 12 分 24 秒；1.6.0 于 16:32:13 再次 `capacity_overflow`，录音 13 分 16 秒。两次崩溃后原生麦克风仍持续送块（分别到 14:18:32 与 17:24:32），旧页面无自动停录/恢复。38 条 `WebView openMic(true/false) failed: NotReadableError`（19 次开录各 2 条）均由原生 `AudioRecord` 回退成功；3 条 11:08:19 的 `hf-mirror.com` HTTP 502 在 1.5 秒重试后下载校验成功，均非故障原因。
+3. **桌面复现**：Chrome 无头 + `--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=live_long_zh.wav`（16 kHz 单声道，连续中文 TTS 183 秒）与生成的 `index.html`。旧 WASM 运行 130 秒：`events` 回包持续但 `commit=0`、仅 partial，`paras=[0]`、`timelineSegments=0`、`audioSeconds≈128`；停止后 60 秒仍在处理积压并继续产生 partial，未出现最终 commit。调试计数显示 130 秒时仅约 64 秒音频被 Worker 处理，`open_words=1`、`open0=0`、`dec_len` 持续增长。
+4. **根因**：中文连续语音的全上下文输出在 `Session.open` 中只有一个词片（`ws.len()==1`，`display()` 才按字符展开）。`Session::commit(false)` 的句末分支用 `(0..ws.len().saturating_sub(1)).rev().find(...)`，对单元素范围恒为空；CAP 回退 `if self.dec_len > CAP && ws.len() > 1` 也要求多于一个词片。因此 `open0` 永远不前进、`dec_len` 与原始开放区只增不减。v1.6.2 的 `overdue` 补丁强制每新增 5 秒音频重解码整个不断增长的区间；开放区越大单次解码越慢，Worker 最终落后于实时，表现为只能显示未提交草稿、时间轴 0 段、越录越慢；若设备持续追得上，则回到 1.5.1/1.6.0 的 `pool::zeros` 分配失败（OOM/容量溢出）。
+5. **实现**（`tools/patches/tinyasr-session-commit.patch`，应用在 v1.6.2 `overdue` 补丁之上）：
+   - 句末提交：在所有开放词中查找最近一个同时满足“`full_at - te >= SURE`”与“`prev_ends` 中存在 0.12 秒内同词”的句末；不再只取最新句末并在其未就绪时提前返回（那会跳过 CAP 回退）。
+   - CAP 回退：`dec_len > CAP` 时，若有多词则在最长停顿处切分（保持 `CTX`）；若只有单个词片（或没有停顿候选）则在当前 `pos` 强制冻结整个开放区、`ctx=0`。`ctx=0` 是必要的：开发中先以 `CTX` 携带左上下文，首次提交后中文词片从切点前的上下文开始，按 `w.t >= o0` 被整体过滤，导致后 30 秒无任何新词；改为 `ctx=0` 后新开放区从切点起，后续词片正常出现。
+   - 调试用 `dbg_*` 字段/`tinyasr_session_debug` 仅存在于探测构建，已从 `session.rs` 与 `ffi.rs` 清除；正式源码仅保留提交逻辑改动。
+6. **WASM 重建**：stable Rust 1.95、`wasm32-unknown-unknown`，在 `D:\codes\tinyasr` 下 `cargo build --manifest-path web\wasm\Cargo.toml --release --target wasm32-unknown-unknown --target-dir target\wasm-fix[-relaxed]`，`RUSTFLAGS=-C target-feature=+simd128`（plain）或 `+simd128,+relaxed-simd`（relaxed）；输出替换 `D:\codes\tinyasr\web` 与 `app/src/main/assets/web` 的单线程 WASM。未改 `tinyasr-mt*`、模型、FFI 或页面。
+
+### C. 验证详情
+
+1. **新增回归 `live-long-zh-commit`**：`make_long_zh_sample()` 将 `--zh-wav` 夹具重复拼成至少 60 秒的 16 kHz 单声道 WAV；页面在 `zh-CN` locale、已保存 `zh` 的条件下实时录音，轮询 `window.__tinyasrDiagnosticSnapshot()` 直到 `paragraphs>0` 且 `timelineSegments>0`（最多 80 秒），要求此时 `recording.active=true`、`audioSeconds>=21`、无 `pageerror`。最终 CI：`audio_s=22 chars=79 paragraphs=1 segments=5 elapsed=22.1s active=True error=''`。旧 WASM 在同一测试中不会产生时间轴段落而超时失败。
+2. **开发期 80 秒连续中文探针（同一修复源码的带计数构建）**：在约 22.6 秒出现首次 `commit`（82 字），42.9 秒（81 字）、64.3 秒（75 字）继续提交，停止后最终 `commit`；停止后 `paras=[300]`、`timelineSegments=8`，可见文本 334 字；Worker 处理约 1989×40ms≈79.6 秒音频对应 80 秒实时输入，已不再出现越积越多的卡死；修复前同场景 70 秒仍 0 commit、`paras=[0]`。
+3. **原有虚拟麦克风语言检测**（最终 CI）：en-US 无保存 + 中文语音仅请求 `zh.tzf.gz`（2.04 秒，8 字）；zh-CN 无保存 + 英文语音仅请求 `en-ru-uk.tzf.gz`（7.14 秒，97 字）；en-US + 保存 `en` 在 1.04 秒预加载 `en-ru-uk.tzf.gz`（8 字）；全部 `cjk`/语言包集合断言通过。
+4. **既有文件/页面/恢复 E2E**：中英文真实 WASM 文件转写（英文 97 字/3 段，中文 38 字/2 段）、时间轴回放与高亮、识别上下文三路径、诊断快照、模拟 `capacity_overflow` 后 Worker 重建并再次文件转写、英文页 UI 与恢复均通过（详见 `E2E_OK` 日志与 v1.6.5 摘要）。
+
+### D. 限制与待验证
+
+- **本环境没有实体设备**：v1.6.6 修复仅在主机 Chrome 虚拟麦克风 + 真实 WASM E2E 中验证；v1.6.2 真机日志是问题证据而非修复后验证。真机（尤其华为 WebView 114 / Android 16）上 1.6.6 长时间连续中文、后台/锁屏 30 分钟、内存占用、`first_text`、150% 字体与不同语速/噪声下的切分质量仍待执行 D-E1。
+- `ctx=0` 的强制 CAP 切点按设计没有左上下文，切点附近首个词可能不如完整上下文准确；仅在桌面 TTS 连续语音上观察，真实口音/环境噪声的准确率影响待人工样本评估。
+- 未改页面/JS，没有新增“提交次数/Worker 进度”诊断字段；后续真机日志仍以 `paragraphs/timelineSegments/chars` 判断是否提交，必要时可再增加只读计数。
+- 回归只覆盖中文连续语音；英文/俄语等多词语言的超长连续语音（>20 秒无句末）未单独设置回归，但 CAP 路径沿用多词最长停顿逻辑。模拟器 `-no-audio` 仍不能验证真实麦克风。
+
+## v1.6.5 验证摘要（2026-12-29｜自动检测优先、诊断导出脱敏、大字体确认框）
+
+最终 APK：`1,018,583` 字节，SHA-256 `9162ad5ecbbe5b4389fd2190a6e89e00392633c7ee10332752fb1ffb6107ed9f`（versionCode 18，versionName 1.6.5，证书指纹同 1.1.x，可覆盖升级）。权限保持 **7 项**；APK **36 条目**；Java **20 类 / 8,769 行**（`MainActivity` 3,993、`DiagLog` 563、`DiagnosticRedactor` 59、`UiText` 579 等）；WASM、模型清单与 v1.6.4 相同，中文/英文页面字节因检测优先改动而变化。`TinyASR-Android-1.6.4.apk` 已归档到 `dist/old/`。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出：
+
+```
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=50 failed=0
+LogFilterTest: passed=21 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+[live-zh-in-en-locale] locale=en-US saved=None packs=['zh.tzf.gz'] first_pack_sec=3.04 chars=14 cjk=True status=已停止。
+[live-en-in-zh-locale] locale=zh-CN saved=None packs=['en-ru-uk.tzf.gz'] first_pack_sec=7.06 chars=52 cjk=False status=已停止。
+[live-saved-en-preload] locale=en-US saved=en packs=['en-ru-uk.tzf.gz'] first_pack_sec=1.04 chars=8 cjk=False status=已停止。
+  build\app-unsigned.apk: identical
+  build\app-with-dex.apk: identical
+  build\app-aligned.apk: identical
+  build\dex\classes.dex: identical
+  dist\TinyASR-Android-1.6.5.apk: identical
+[CI 4/5] reproducibility: identical across two builds (REPRODUCIBLE_OK)
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.5.apk size=1018583 sha256=9162ad5ecbbe5b4389fd2190a6e89e00392633c7ee10332752fb1ffb6107ed9f entries=36
+CI_OK version=1.6.5 (18) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.5.apk size=1018583 sha256=9162ad5ecbbe5b4389fd2190a6e89e00392633c7ee10332752fb1ffb6107ed9f e2e=ok repro=identical
+```
+
+- **JVM：214 项断言**：重采样 9 / 续传决策 23 / 配额淘汰 8 / 录音命名 30 / 字幕 40 / **`DiagnosticPackTest` 50（30→50，新增 20 项脱敏检查）** / `LogFilterTest` 21 / `UiTextTest` 33；加 `MANIFEST_CHECK_OK`。脱敏单测覆盖 null/空、设备行、Android 版本保留、fingerprint、系统属性、WebView UA、页面 helper UA、含空格共享文件名、共享 handing、content URI、录音文件名、绝对路径、模型缓存/应用行保留、原始标识清除、报告头、WebView 版本保留、页面 JSON `ua`、Unicode 文件名。
+- **页面/i18n 契约**：中文页 108,508 字节 / `d244edd6…`（**62 必需 + 11 禁止**），英文页 108,188 字节 / `f8630f88…`（**23 必需**、无 CJK）；英文替换 **97 条**（新增独立“正在聆听…”）；原生映射 **524 条**（516 中文文案 + 8 标点辅助）无缺失/无 CJK/占位符一致；中英文页各 6 个脚本块 `node --check` 通过。新增必需标记覆盖 `detectFirst`、`rec.waiting`、`rec.switching`、`firstModel`、`rec.waiting && !rec.confirmed` 等检测优先逻辑，并禁止旧的无条件 `MODEL_OF[startLang]` 预加载语句。
+- **Chrome E2E `E2E_OK`**：既有中文页/英文页转写、时间轴、自动滚动、`last-transcription`、`error`、识别上下文三路径、诊断快照、模拟引擎错误恢复继续通过；新增虚拟麦克风实时用例 3 个（见 C），并校验各场景请求的语言包集合。
+- **APK 静态校验**：`APK_CHECK_OK`（**36 条目**、**7 权限不变**、**20 类含 `DiagnosticRedactor`**、v2+v3 签名、`RecordingProvider`、`zipalign`、包内页面/模型清单/8 份文档与仓库逐字节一致、英文页与英文文档无 CJK、中英文 CHANGELOG 当前版本行分别匹配 1.6.5/18）；`REPRODUCIBLE_OK` 两次构建 5 阶段全部 identical。
+
+### B. 实现要点
+
+- **自动检测优先（O-03）**：`prepare_web_assets.py` 修改实时录音：自动模式且 `localStorage` 无 `tinyasr.lang` 时 `detectFirst=true`，不预加载 `lastLang` 模型；录音开始后 `rec.waiting=true`，音频只进入本机 `recAudio` 缓冲、不向 Worker 发送 `audio`；`autoStep()` 仍按 1/2/5/10/20 秒阈值运行 tinylid，首次可信结果调用 `switchTo()` 只下载检测语种并通过 `replay` 回填缓冲音频（含 context），随后恢复实时 `audio`；`finalCheck()` 在停止后仍无可信语种时按“最可能/已记住/默认”回退并回填全部缓冲音频；新增 `rec.switching`/`rec.confirmed`/`rec.done` 并发保护，避免检测与停止并发造成重复切换/重复转写。已记住语种保持即时预加载快路径，手动模型/文件转写路径不变。
+- **诊断脱敏（O-07）**：新增纯 Java `DiagnosticRedactor`（59 行，模式匹配）：隐藏报告的 Device/Fingerprint/display、日志的 `[device]` 厂商/型号/指纹/系统属性与 `[webview]`/`[page helper]` UA、页面 JSON 的 `ua`、常见绝对路径、content/file URI 与常见媒体/文档文件名（共享文件名含空格与 Unicode 名均处理）；保留 Android 版本/API、WebView 提供方/版本、模型缓存诊断、应用版本与 `events.jsonl`。
+- **导出与界面**：`DiagLog` 为 `buildDiagnosticReport`/`buildDiagnosticZip`/`exportDiagnostics`/`writeDiagnosticShareFile` 增加 `boolean redact` 重载，旧签名委托为 `false`；脱敏时 `report.txt` 写 `Redaction: enabled`，ZIP 的 `report.txt`/`tinyasr.log`/`page-diagnostic.json` 为脱敏内容。`MainActivity` 的下载/分享确认框改为可滚动自定义视图（固定上限的 message ScrollView + 复选框 + 页内取消/确认按钮），避免 150% 字体下按钮与复选框被挤出屏幕；引擎错误弹窗和默认未勾选路径仍导出完整诊断包。
+- **i18n/校验**：`ui_i18n_en.json` 与 `UiText.java` 由 523→524 条（516 中文 + 8 标点）；`check_apk.py` 必需类加入 `DiagnosticRedactor`；`run-java-tests.ps1` 编译该纯 Java 类。
+
+### C. 验证详情
+
+1. **Chrome 虚拟麦克风实时检测（tools/e2e_web_test.py，最终 CI 输出见 A）**：
+   - 英文 locale（`en-US`）+ 全新 profile + 中文 TTS 假麦克风：仅请求 `zh.tzf.gz`，约 3.04 秒出现中文转写（14 字）；修复前会先请求/加载 `en-ru-uk.tzf.gz` 并短暂输出英文乱码。
+   - 中文 locale（`zh-CN`）+ 全新 profile + 英文 TTS：仅请求 `en-ru-uk.tzf.gz`，约 7.06 秒出现英文转写（52 字）。
+   - 已保存语种 `en`（`localStorage`）+ 英文 locale + 英文 TTS：1.04 秒内预加载 `en-ru-uk.tzf.gz`，出现英文转写（8 字），确认保留即时快路径。
+   - 开发期补充（同一代码、测试构建）：在中文环境首次英文录音约 2.2 秒时点“停止”，停止后只请求 `en-ru-uk.tzf.gz` 并得到 36 字英文转写，验证停止后的检测/回填路径。
+2. **模拟器（Android 15 ATD，WebView 124，`-no-audio`，1080×1920，420dpi）**：
+   - 测试构建 `1.6.5-test (18)` 安装并启动；最终 APK 覆盖安装后日志 `TinyASR Android version=1.6.5 (18)`、English 页面 `Ready`。
+   - 150% 字体：打开诊断 → Download / Share 确认框，`Redacted export (...)` 复选框与 Cancel/Download（或 Cancel/Share）按钮均可见（测试构建节点 y≈1066/1279；最终包节点同样完整）；默认未勾选。
+   - 最终 APK（150% 字体）未勾选导出：`tinyasr-diagnostics-20261229-225434.zip` 15,027 字节、4 条目；`report.txt` 含 `Device: unknown / Android / Android ATD built for x86_64` 与原始 `Fingerprint`，日志含原始 `manufacturer=unknown`、`system properties`、`[page] helpers installed; ua=Mozilla/5.0 ...`。
+   - 最终 APK（150% 字体）勾选脱敏导出：`tinyasr-diagnostics-20261229-225339.zip` 14,026 字节、4 条目（`report.txt`、`page-diagnostic.json`、`tinyasr.log`、`events.jsonl`）；`App: 1.6.5 (18)`；含 `Redaction: enabled (device identifiers, system properties, paths and filenames hidden)`、`Device: <redacted>`、`Android: 15 (API 35)`、`Fingerprint: <redacted>`；报告/日志/页面 JSON 不含原始设备型号、`Android ATD built`、`sdk_slim_x86_64`、原始 UA、`manufacturer=unknown`、`[device] system properties` 原文；`[device] manufacturer=<redacted>`、`[device] system properties: <redacted>`、`[page] helpers installed; ua=<redacted>; secure=true` 与页面 JSON `"ua": "<redacted>"` 出现；模型诊断（如 `en-ru-uk.tzf.gz`/model cached）保留；`events.jsonl` 合法。
+   - 同一最终包在 150% 字体下再次打开 Download 确认框确认默认未勾选、导出未脱敏 ZIP，验证两种模式互不干扰。
+3. **构建与环境**：ATD 冷启动后需联网时手动执行 `cmd wifi connect-network AndroidWifi open`（此前已记录）；本版测试未依赖真实麦克风。
+
+### D. 限制与待验证
+
+- 模拟器 `-no-audio`：真实麦克风首次检测耗时/误判率与真实录音 `first_text` 未验证；检测优先由 Chrome 虚拟麦克风 WAV 注入验证（非真机/真实麦克风），真机表现待实测。
+- 脱敏为尽力而为的模式匹配：非常规格式的厂商字段/自定义名称可能未被识别，日志细节减少；默认导出与引擎错误弹窗“下载诊断包”仍为完整诊断信息。未逐一验证真实设备日志中的所有 ROM 定制字段。
+- 真机 TalkBack、系统通知设置跳转、分享/诊断接收方、真机 150%/小屏/横屏确认框与小屏布局仍未验证（沿用 62 项真机清单）。
+- `events.jsonl` 约 1 MiB 轮转与真实录音首字延迟未在设备上写满验证。
+
+## v1.6.4 验证摘要（2026-12-29｜结构化阶段日志、英文完整文档、150% 字体与横屏）
+
+最终 APK：`1,010,391` 字节，SHA-256 `1c18b01fc29f455946f674be2935398ceabc495a2a15fdf07a5a63731cd56ee2`（versionCode 17，versionName 1.6.4，证书指纹同 1.1.x，可覆盖升级）。权限保持 **7 项**；APK **36 条目**（新增 3 份英文文档）；Java 19 类 / **8,636 行**（`MainActivity` 3,948、`DiagLog` 535、`WebAssetServer` 1,079、`DiagnosticPack` 40、`LogFilter` 128 等）；WASM、模型清单与 v1.6.3 相同，中文/英文页面字节因 v1.6.4 事件钩子与英文标签调整而变化。`TinyASR-Android-1.6.3.apk` 已归档到 `dist/old/`。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出：
+
+```
+PATCH_TEST_OK page_sha256=33a6dd1fa4b81505622bc8d812623b8c588bde25cf2eddfde820d8f382c9895a bytes=107023 en_page_sha256=d15640a04a5eb2e0ab15318bed396e56080647f5d85b8e2bb9dc93ffd70dd091 en_bytes=106710
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=30 failed=0
+LogFilterTest: passed=21 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+[English-page] ui: {'title': 'TinyASR Offline Transcription', 'mic': '● Start recording', 'autoOption': True, 'charCount': '0 chars', 'hooks': True, 'cjk': False}
+[English-page] after recovery: state=done chars=97
+  build\app-unsigned.apk: identical
+  build\app-with-dex.apk: identical
+  build\app-aligned.apk: identical
+  build\dex\classes.dex: identical
+  dist\TinyASR-Android-1.6.4.apk: identical
+[CI 4/5] reproducibility: identical across two builds (REPRODUCIBLE_OK)
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.4.apk size=1010391 sha256=1c18b01fc29f455946f674be2935398ceabc495a2a15fdf07a5a63731cd56ee2 entries=36
+CI_OK version=1.6.4 (17) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.4.apk size=1010391 sha256=1c18b01fc29f455946f674be2935398ceabc495a2a15fdf07a5a63731cd56ee2 e2e=ok repro=identical
+```
+
+- **JVM：194 项断言**：重采样 9 / 续传决策 23 / 配额淘汰 8 / 录音命名 30 / 字幕 40 / **`DiagnosticPackTest` 30（23→30，新增 7 项）** / `LogFilterTest` 21 / `UiTextTest` 33；加 `MANIFEST_CHECK_OK`。`DiagnosticPackTest` 覆盖四条目顺序（`report.txt`、`page-diagnostic.json`、`tinyasr.log`、`events.jsonl`）、UTF-8 往返、事件字段/确定性字节、空/空白/null 事件、大文本/大日志/事件压缩；`JAVA_TESTS_OK`。
+- **页面/i18n 契约**：中文页 107,023 字节 / `33a6dd1f…`（**56 必需 + 10 禁止**），英文页 106,710 字节 / `d15640a0…`（**21 必需**、无 CJK）；96 条英文替换、原生映射 523 条（515 中文文案 + 8 标点辅助）无缺失/无 CJK/占位符一致；中英文页各 6 个脚本块 `node --check` 通过；确定性两次生成一致。新增必需标记含 `window.__tinyasrDiagEvent`、`tinyasrAndroid.event`、`startedAt: Date.now()`、`rec._firstTextAt`、`phase: "first_text"`、`phase: "model_loaded"`。
+- **Chrome E2E `E2E_OK`**：中文页中英文转写（97 字 / 38 字）、时间轴、识别上下文三路径、诊断快照、模拟引擎错误恢复并重转写继续通过；English 页 UI 钩子/无 CJK/`Auto-detect language` 选项、英文 TTS 97 字 3 句与时间轴、诊断快照计数、模拟错误后恢复重转写 97 字通过。
+- **APK 静态校验**：`APK_CHECK_OK`（**36 条目**、**7 权限不变**、19 类、v2+v3 签名、`RecordingProvider`、`zipalign`、36 条目中包内页面/模型清单/8 份文档与仓库逐字节一致、英文页与三份英文文档无 CJK、中英文 CHANGELOG 当前版本行分别匹配 1.6.4/17）；`REPRODUCIBLE_OK` 两次构建 5 阶段全部 identical。新增英文文档 `CHANGELOG_en.md`、`PRIVACY_en.md`、`CHANGES_en.md` 均通过必需资产与 `DOC_MAP` 校验。
+
+### B. 实现要点
+
+- **事件日志**：`DiagLog` 新增 `events.jsonl` / `events.old.jsonl`（约 1 MiB 轮转），`event(kind, tag, fieldsJson)` 写 JSON 行（`ts`、`uptimeMs`、`sinceInitMs`、`kind`、`tag`、`fields`；解析失败放入 `raw`），`readEvents()` 读取当前文件，`clear()` 同时清空事件与旧轮转文件，`init()` 首次记录 `initElapsedMs`。`DiagnosticPack.buildZip` 改为 4 参数/4 条目；`buildDiagnosticReport` 末尾追加 `Structured events` 段；`buildDiagnosticZip` 读取日志、事件与页面快照。
+- **阶段事件**：`MainActivity.NativeBridge.log` 首次识别 `page-status` 以“准备就绪”或 `Ready` 开头（用 Unicode 转义避免新增 Java 中文字面量）时写 `page_ready`；`NativeBridge.event(kind, fieldsJson)` 校验受信页并限制长度后调用 `DiagLog.event`。`WebAssetServer.openCached` 写 `model_cache_hit`；`startStreamingResponse` 从流开始计时，校验并改名后写 `model_download`（`file/bytes/durationMs/resumedFrom`）。`prepare_web_assets.py` 注入 `__tinyasrDiagEvent`、在录音赋值加 `startedAt`，`__tinyasrOnWorker` 对 `loaded` 上报 `model_loaded`、对实时录音中首个非空 `words/open/tail` 事件上报一次 `first_text`（`ms/lang/model`）。事件不含转写正文或音频。
+- **英文完整文档**：根目录新增三份英文文档；`build-apk.ps1` 同步进 `assets/licenses/`；`MainActivity.docAsset()` 在 `UiText.isEnglish()` 时返回 `_en.md`，覆盖菜单隐私、版本更新与许可列表中的修改说明/隐私政策；`check_apk.py` 校验包内英文文档、无 CJK 与当前版本行。English 界面已验证三份文档均可打开（见 C）。
+- **150%/横屏修复**：英文页 `model` 自动检测选项由 `Auto-detect language (recommended)` 缩短为 `Auto-detect language`（`web_i18n_en.json`、E2E、契约标记同步）；`showLogsDialog()` 日志区高度由固定 300dp 改为 `min(300dp, max(72dp, heightPixels - 360dp))` 并外层包 `ScrollView`，使横屏/矮屏两行按钮保持可见或可滚动到达。
+
+### C. 模拟器实测（Android 15 / API 35 ATD，WebView 124，`-no-audio`，1080×1920，density 420）
+
+1. **临时调试构建（仅加 `android:debuggable`，用于 WebView CDP，随后删除并恢复 Manifest）**：
+   - 真实模型下载与转写：通过页面 `/shared/import` 测试流程导入本机 SAPI 合成的 16 秒英文 TTS WAV，自动检测 English（96%）；删除/缺失 `en-ru-uk.tzf.gz` 缓存后真实下载 33,400,935 字节，`model_download` 记录 `durationMs=6980`、`resumedFrom=0`；随后 `model_loaded` 记录 `ms=406`；转写完成 2 句，`__tinyasrLastTranscription.state=done`。
+   - 事件样本（`run-as` 读取 `files/logs/events.jsonl`）：
+
+```
+{"ts":1798547976106,"uptimeMs":64106,"sinceInitMs":904,"kind":"phase","tag":"model","fields":{"phase":"model_cache_hit","file":"tinylid.bin.gz","bytes":3877996}}
+{"ts":1798547978183,"uptimeMs":66183,"sinceInitMs":2981,"kind":"phase","tag":"app","fields":{"phase":"page_ready"}}
+{"ts":1798548227067,"uptimeMs":315067,"sinceInitMs":25368,"kind":"phase","tag":"model","fields":{"phase":"model_download","file":"en-ru-uk.tzf.gz","bytes":33400935,"durationMs":6980,"resumedFrom":0}}
+{"ts":1798548228518,"uptimeMs":316518,"sinceInitMs":26819,"kind":"phase","tag":"page","fields":{"phase":"model_loaded","file":"en-ru-uk.tzf","ms":406}}
+{"ts":1798548252389,"uptimeMs":340389,"sinceInitMs":50690,"kind":"phase","tag":"page","fields":{"phase":"first_text","ms":1238,"lang":"en","model":"en-ru-uk.tzf"}}
+```
+
+   - `first_text` 用 CDP 构造实时录音状态（`recording={rec:{lang:"en",file:"en-ru-uk.tzf"},startedAt:Date.now()-1234}`）并投递含 `partial.open` 的 `events` 消息验证页面钩子；非真实麦克风录音，文件转写不触发该事件。
+   - 环境注记：ATD 冷启动后 Wi-Fi 未自动连接，首次导入模型下载返回 503“当前无网络连接”；执行 `cmd wifi connect-network AndroidWifi open` 后真实下载成功（属模拟器网络状态，不是应用错误）。
+2. **英文完整文档**：切换到 English（菜单 → Language → English → Switch；`ui_language=en`）后，在 150% 字体下打开 `Features & updates → Version updates (CHANGELOG...)`，显示 “Version updates · current 1.6.4 (17)” 与英文 `# Changelog` / `Current version: **1.6.4** (versionCode 17)`；在 `Open-source licenses & notices → Changes to the upstream web page (CHANGES)` 显示英文 `# Changes to the Upstream Web Page (CHANGES)`；直接菜单 `Privacy policy` 显示英文 `# Privacy Policy ...`。三份均来自 `*_en.md`。
+3. **150% 字体与横屏**：
+   - 150% 英文竖屏：修复前英文自动检测下拉显示到 `Auto-detect language (recommenc…` 截断；缩短后完整显示 `Auto-detect language`；底部四按钮两行文字完整（Copy transcript / Edit / paste / Timeline / Model cache）。诊断对话框搜索提示换行、`Total 285 entries`、两行三列 6 按钮（Copy/Download/Share、Clear/About/Close）全部可见可点。
+   - 横屏（`user_rotation=1`，1080×1920 旋转为 1920×1080）：修复前诊断对话框内容超出屏幕高度、两行按钮完全不可见；改为动态日志区高度+外层 `ScrollView` 后，默认字体下六个按钮中心位于 y≈697 与 839，均完整可见；150% 横屏下主界面、菜单、诊断对话框（y≈729 与 871 的六个按钮）仍完整可点，日志区可滚动。
+4. **最终非调试 APK 复验**：`adb install -r dist/TinyASR-Android-1.6.4.apk` 覆盖安装保留数据；`TinyASR Android version=1.6.4 (17), package=com.tinyasr.mobile`、English 页面 `Ready`；150% 竖屏打开诊断（`Total 285 entries`）并点击 Download 确认；导出 `/sdcard/Download/TinyASR/tinyasr-diagnostics-20261229-214547.zip` 为 **11,509 字节、4 条目**（`report.txt`、`page-diagnostic.json`、`tinyasr.log`、`events.jsonl`），`report.txt` 含 `Structured events` 与 1.6.4；`events.jsonl` **39 行均为合法 JSON** 且含 `ts/uptimeMs/sinceInitMs/kind/tag`，阶段计数：`page_ready` 9、`model_download` 1、`model_cache_hit` 27、`model_loaded` 1、`first_text` 1（`first_text` 为此前调试构建合成验证留下，最终包启动新增 `page_ready`/`model_cache_hit`）。最终包在 150% 字体下打开 English `Version updates · current 1.6.4 (17)` 正常。最终包未启用 WebView 调试（仅调试构建启用，`aapt2 dump xmltree` 无 `debuggable`）。
+
+### D. 限制与待验证
+
+- 模拟器 `-no-audio`：真实麦克风录音稳定性、真实首字延迟 `first_text`、实际听感与音频路由未验证；`first_text` 仅验证页面逻辑钩子。
+- 无 TalkBack 服务、无系统 Settings 应用、无 ZIP 接收应用：真实 TalkBack 走查、系统通知设置跳转、分享/诊断 ZIP 接收方授权仍未验证（沿用 D-A1～D-A5）。
+- 150%/横屏只验证 1080×1920/420dpi 模拟器；更小屏幕、分屏、200% 横屏与真机字体缩放未逐一覆盖。
+- `events.jsonl` 轮转（超过 1 MiB）与 `events.old.jsonl` 行为仅由代码路径覆盖，未在设备上写满 1 MiB 验证；诊断包只包含当前 `events.jsonl`。
+- 所有 62 项真机清单仍待实体设备执行，见 `DEVICE-VALIDATION.md`。
+
+## v1.6.3 验证摘要（2026-12-29｜无障碍与诊断增强：日志搜索/筛选/分享、通知权限入口、大字体与英文页 E2E）
+
+最终 APK：`969,204` 字节，SHA-256 `b0cea4407d4f231dfb918d7ca462d287e1eef261cfe23df84e87fd24da9373ec`（versionCode 16，versionName 1.6.3，证书指纹同 1.1.x，可覆盖升级）。权限保持 **7 项**；APK 33 条目；Java 19 类 / 8,527 行（新增 `LogFilter`）；WASM、模型清单、中文/英文页面字节与 v1.6.2 完全一致。`TinyASR-Android-1.6.2.apk` 已归档到 `dist/old/`。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro`（环境变量提供签名密钥）→ **退出码 0**，关键输出：
+
+```
+PATCH_TEST_OK page_sha256=1090437650fadf9179f70825bf417bfb4285ed504b12a28614f394886bebaa4e bytes=105698 en_page_sha256=c007d203f2ee217bccc82975dd764e6cab4e7b7b20c82972640e2597e6453fc9 en_bytes=105399
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=23 failed=0
+LogFilterTest: passed=21 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+[English-page] ui: {'title': 'TinyASR Offline Transcription', 'mic': '● Start recording', 'autoOption': True, 'charCount': '0 chars', 'hooks': True, 'cjk': False}
+[English-page] transcript (97 chars), segments=3
+[English-page] recovery status: Recognition engine recovered; recognized text was kept. Start recording or select a file again.
+[English-page] after recovery: state=done chars=97
+  build\app-unsigned.apk: identical
+  build\app-with-dex.apk: identical
+  build\app-aligned.apk: identical
+  build\dex\classes.dex: identical
+  dist\TinyASR-Android-1.6.3.apk: identical
+[CI 4/5] reproducibility: identical across two builds (REPRODUCIBLE_OK)
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.3.apk size=969204 sha256=b0cea4407d4f231dfb918d7ca462d287e1eef261cfe23df84e87fd24da9373ec entries=33
+CI_OK version=1.6.3 (16) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.6.3.apk size=969204 sha256=b0cea4407d4f231dfb918d7ca462d287e1eef261cfe23df84e87fd24da9373ec e2e=ok repro=identical
+```
+
+- **JVM：187 项断言**：重采样 9 / 续传决策 23 / 配额淘汰 8 / 录音命名 30 / 字幕 40 / `DiagnosticPackTest` 23 / **`LogFilterTest` 21（新增）** / `UiTextTest` 33；加 `MANIFEST_CHECK_OK`。`LogFilterTest` 覆盖空查询、关键词不区分大小写、`tag:` 精确/连字符/不子串匹配、`level:`、AND、矛盾条件、堆栈续行随条目保留、不匹配清除、CRLF、无时间戳首行、空/null 输入等。
+- **页面/i18n 契约**：页面未改，中文页 105,698 字节 / `10904376…`（50 必需 + 10 禁止）、英文页 105,399 字节 / `c007d203…`（18 必需、无 CJK）、96 条英文替换；原生映射 523 条（515 中文文案 + 8 标点辅助），中文/英文新增文案全部覆盖、无 CJK、占位符一致；中英文页各 6 个脚本块 `node --check` 通过。
+- **Chrome E2E `E2E_OK`**：原有中文页中英文转写（97 字 / 38 字）、时间轴、上下文三路径、诊断快照、模拟引擎错误恢复后重转写继续通过；新增 English 页：标题/按钮/自动检测选项/0 chars/无 CJK/钩子断言，英文 TTS 97 字 / 3 句、时间轴 3 段、诊断快照计数一致；模拟引擎错误后恢复并再次转写 97 字成功。
+- **APK 静态校验**：`APK_CHECK_OK`（33 条目、**7 权限不变**、19 类含 `LogFilter`、v2+v3 签名、`RecordingProvider` 授权属性、`zipalign`、包内页面/模型清单/5 份文档与仓库一致、CHANGELOG 当前版本 1.6.3/16 匹配）；`REPRODUCIBLE_OK` 两次构建 5 阶段全部 identical。
+
+### B. 实现要点
+
+- **日志过滤**：纯 Java `LogFilter`（128 行）把每个时间戳条目的续行（堆栈等）归入同一条；查询支持普通关键词、`tag:<tag>`、`level:<level>` 以及多条件 AND。诊断对话框新增搜索框、`匹配 M / N 条日志` 计数与固定 300dp 日志区；按钮改两行三列（复制/下载诊断/分享诊断；清空/关于/关闭）；复制使用当前筛选文本，下载/分享始终为完整诊断包。
+- **分享诊断包**：`DiagLog.buildDiagnosticZip()` 统一生成字节，`writeDiagnosticShareFile()` 写入 `cache/diagnostics/tinyasr-diagnostics-share-*.zip`；`RecordingProvider` 增加只读 `/diagnostics/<file>` 路径与 `application/zip` MIME；原生以 `ACTION_SEND` + `EXTRA_STREAM` + 临时读授权拉起系统分享选择器。不新增权限。
+- **通知权限入口**：“录制与后台设置”改为列表（后台策略 ✓ / 通知权限：已允许或未允许或 Android 12- 无需授权，点按管理 / 录音文件设置…）；已允许打开系统通知设置，未允许请求运行时权限，拒绝后弹出说明并可跳系统设置。
+- **无障碍与大字体**：底部四按钮 `wrap_content` 高度、`minHeight=48dp`、`maxLines=2`，菜单按钮、底部按钮与自定义对话框按钮均自动字号；标题 `accessibilityHeading`，WebView/加载进度 `contentDescription` 中英文同步；诊断搜索框在 200% 字体下提示换两行，按钮 9–13sp 自适应，结果计数为无障碍实时区域。英文资源 `webview_desc`/`loading_desc` 同步更新。
+- **文档/截图**：README 更新至 1.6.3 并新增诊断截图 `12-diagnostics-zh.png`、`13-diagnostics-en.png`（均采集自最终 APK，清空日志后重启，日志首条显示 1.6.3 (16)）。
+
+### C. 模拟器实测（Android 15 / API 35 ATD，WebView 124，`-no-audio`，`font_scale=1.0` 与 `2.0`）
+
+1. 最终 APK 安装：`TinyASR Android version=1.6.3 (16)`、`page-status] 准备就绪`；默认字体主界面底部按钮高度≥48dp、文字完整（截图核对）。
+2. 中文/English 诊断对话框（最终 APK）：搜索框提示、共 30 条日志、两行三列 6 个按钮均完整可见；英文菜单 `Diagnostic log (search / filter / download / share)`、按钮 `Copy / Download / Share`、`Clear / About / Close`、`Total 30 entries`。
+3. 筛选（同一代码构建 4525ab0e）：`tag:app` → `匹配 33 / 348 条日志`；`level:error` → `匹配 2 / 376 条日志`；筛选后堆栈续行与条目一起保留，计数实时更新。
+4. 分享（同一代码构建）：点击“分享诊断”出现确认框；确认后日志 `[diag] diagnostic share chooser opened: tinyasr-diagnostics-share-20261229-183351.zip (11595 bytes)`，系统事件显示 `START … CHOOSER … com.android.intentresolver/.ChooserActivityLauncher` 并转交 `BluetoothOppLauncherActivity`（ATD 无通用接收应用，未验证接收方读取）。
+5. 通知权限（最终 APK）：授予时列表显示“通知权限：已允许（点按管理）”，点按尝试打开 `ACTION_APP_NOTIFICATION_SETTINGS`；撤销后显示“未允许”，点按弹出系统通知权限请求（`Allow TinyASR Voice to send you notifications?`）；拒绝后显示“通知权限未允许”说明与“通知设置/取消”按钮。ATD 无系统 Settings 应用，打开通知设置回退为“无法打开系统设置”（日志 `ActivityNotFoundException`），真机行为待验证 D-A5。
+6. 200% 字体（同一代码构建）：主界面标题/副标题换行、底部四按钮两行完整、菜单可滚动至“诊断日志（搜索 / 筛选 / 下载 / 分享）”与“界面语言”；诊断对话框搜索提示换两行完整显示，六个按钮分两行完整显示/可点，日志区仍可滚动；录制与后台设置 4 行完整。
+7. 限制：ATD 无 TalkBack 服务，未执行真实 TalkBack 走查（仅属性/触控目标/标签检查）；无系统 Settings 应用（D-A5 跳转未验证）；无第三方 ZIP 接收应用（D-A4 授权读取未验证）；未做小屏/分屏/横屏与 150% 字体组合。真实设备清单 62 项（含 v1.6.3 新增 D-A1～D-A5）见 `DEVICE-VALIDATION.md`。
 
 ## v1.6.2 验证摘要（2026-12-29｜长录音 WASM 修复、引擎出错恢复与诊断包下载）
 
@@ -880,7 +1287,7 @@ E2E_OK
 
 ## 6. 尚未覆盖 / 已知限制
 
-- 实体真机未执行：真实麦克风采集、MediaPlayer 实际出声与音频路由、第三方字幕文件接收、后台继续/通知、Android 8–9 回退、鸿蒙/卓易通原生回退、识别上下文准确率；v1.6.0 通知栏点按/通知权限拒绝/后台下载/真实存储不足/引导跳过等；v1.6.1 系统语言与区域切换（zh-Hant、en-GB、ja、fr 等）、手动切换阻止路径、英文界面完整流程、英文长文本与小屏/大字体；v1.6.2 真实长中文录音稳定性、真实引擎崩溃时麦克风释放与自动保存、Android 8–9 诊断包回退、真机英文诊断流程与弹窗。共 **57 项**见 `DEVICE-VALIDATION.md`（状态均为待验证）。
+- 实体真机未执行：真实麦克风采集、MediaPlayer 实际出声与音频路由、第三方字幕文件接收、后台继续/通知、Android 8–9 回退、鸿蒙/卓易通原生回退、识别上下文准确率；v1.6.0 通知栏点按/通知权限拒绝/后台下载/真实存储不足/引导跳过等；v1.6.1 系统语言与区域切换（zh-Hant、en-GB、ja、fr 等）、手动切换阻止路径、英文界面完整流程、英文长文本与小屏/大字体；v1.6.2 真实长中文录音稳定性、真实引擎崩溃时麦克风释放与自动保存、Android 8–9 诊断包回退、真机英文诊断流程与弹窗；v1.6.3 真实 TalkBack 走查、真机系统通知设置跳转、分享诊断包接收方与授权、小屏/分屏/横屏与 150% 字体。共 **62 项**见 `DEVICE-VALIDATION.md`（状态均为待验证）。
 - 模拟器（Android 15 ATD、`-no-audio`）无 DocumentsUI、无 SystemUI 状态栏、无声音输出；文件选择器交互、通知栏界面截图、实际听感、第三方分享接收未在模拟器验证。v1.6.1 英文界面截图覆盖自动英文主界面、英文 TTS 文件转写、Language 设置、英文首启引导与英文首启失败页；中文界面沿用 v1.6.0 截图（v1.6.1 中文页面字节与中文文案未变，仅菜单新增界面语言项）。
 - v1.6.1 仅提供简体中文与 English；其他系统语言回退 English。English 模式下内置完整 `PRIVACY.md`/`CHANGELOG.md`/`CHANGES.md` 与许可正文仍为中文/上游原文。切换语言会重载界面与页面、丢失当前页面未保存的转写；录音、重新转写、活动下载中禁止切换（代码路径，模拟器未逐项触发）。英文页没有单独的英文 Playwright E2E；英文页由契约测试与模拟器实测覆盖。
 - 模拟器/命令验证细节：v1.6.1 的英文转写示例使用本机合成 17.3 秒英文 TTS WAV（不上传、不在仓库）；语言自动检测在 Android 系统层通过修改 `persist.sys.locale` 后重启验证（en-US、zh-CN）；其余语言回退由 `UiTextTest` 的 `resolve` 断言覆盖。最终 APK（`4557090c…`）安装后复验了版本、自动英文主界面、About 英文标点与手动切换/跟随系统；英文首启引导/失败页、中文自动检测与手动切换完整走查在同一 v1.6.1 代码的紧邻构建上完成（其后仅同步标点与文档）。最终 APK 未再次执行完整下载/离线首启流程（模型与页面代码未变，页面/文档字节由 `APK_CHECK_OK` 校验）。
@@ -890,24 +1297,39 @@ E2E_OK
 - v1.6.0 下载暂停保持上游连接（暂停期间网络中断/超时后继续可能失败）；通知动作为全部活动任务聚合；前台服务受后台启动限制与 Android 15 dataSync 6 小时限制；拒绝通知权限不显示通知但下载继续；失败页“重试”重载页面会丢弃当前页面未保存结果；剩余空间预检仅按检查时可用字节判断。
 - 版本更新信息为离线内置 `CHANGELOG.md`，未接入在线检查更新；仍为单线程 WASM；可复现构建仅在当前机器/工具链/签名密钥下验证。v1.6.2 应用上游 issue #72 的 `overdue` 上限重编 WASM，并实现 Worker 出错恢复与诊断包；本环境无真实麦克风，长录音稳定性和极慢设备内存不足仍待真机 D-E1 验证。上游尚未合并该补丁，后续需跟踪上游正式修复并替换。
 
-## 7. 最终校验和（当前 v1.6.2 交付）
+- v1.6.3：ATD 无 TalkBack 服务与系统 Settings 应用，真实 TalkBack、通知设置跳转未在模拟器验证；无 ZIP 接收应用，分享授权读取未验证；英文完整文档（PRIVACY/CHANGELOG/CHANGES 正文）仍为中文，结构化 JSON lines 日志未实现。
+
+## 7. 最终校验和（当前 v1.6.8 交付）
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `dist/TinyASR-Android-1.6.2.apk` | 961,012 字节 | `bfef8bca1e60a5dcd89d08a4638b1e1f53a32cb14fe646cb3512f4c3e2eb7861` |
-| `assets/licenses/CHANGELOG.md`（包内） | 含 1.6.2 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：1.6.2（versionCode 15）”） |
-| `assets/licenses/PRIVACY.md`、`CHANGES.md`、`THIRD_PARTY_NOTICES.md`、`tinyasr-LICENSE.txt` | — | 与仓库对应文件同步（`APK_CHECK_OK` 校验） |
-| `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056` |
-| `app/src/main/assets/web/index.html` | 105,698 字节 | 与包内一致；`1090437650fadf9179f70825bf417bfb4285ed504b12a28614f394886bebaa4e` |
-| `app/src/main/assets/web/index_en.html` | 105,399 字节 | 与包内一致；`c007d203f2ee217bccc82975dd764e6cab4e7b7b20c82972640e2597e6453fc9` |
-| `app/src/main/assets/web/tinyasr.wasm` | 888,359 字节 | `695bb665c40e18a30579fcbe01fa753fda687ef22933d332fdd4cddfb3967df5`（v1.6.2 重编；单线程 SIMD） |
-| `app/src/main/assets/web/tinyasr-relaxed.wasm` | 884,445 字节 | `bda9254db19b906ba47c950614d88dbb570094cb3e3a6da029bf3a999e2bfc67`（v1.6.2 重编；单线程 relaxed SIMD） |
-| 引擎源码补丁 | — | `tools/patches/tinyasr-session-overdue.patch`（`tinyasr/src/session.rs`，上游 issue #72 overdue 上限） |
-| 原生界面语言映射 | 497 条（489 中文文案 + 8 标点辅助） | `tools/ui_i18n_en.json` → `tools/gen_ui_text.py` → `UiText.java`；`test_web_patch.py` 全量校验 |
-| 测试 | **166 项**断言 + E2E | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 / `DiagnosticPackTest` 23 / `UiTextTest` 33 + `MANIFEST_CHECK_OK` + `E2E_OK` |
-| 发布门禁 | `tools/ci.ps1 -CheckRepro` | `CI_OK`：`PATCH_TEST_OK`（中文 50 必需 + 10 禁止、英文 18 必需 + 无 CJK、i18n 497/489 检查）+ `APK_CHECK_OK`（7 权限、18 类、33 条目、中英文页面与包内文档）+ 两次构建 5 阶段全部 identical（`REPRODUCIBLE_OK`） |
+| `dist/TinyASR-Android-1.6.8.apk` | 1,030,871 字节 | `6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290` |
+| `dist/TinyASR-Android-1.6.8-source.zip` | 156 条目（Android 工程 + 上游源码快照 + README + 清单） | 大小/SHA-256 记录在 `dist/TinyASR-Android-1.6.8-release.json`（不写入包内文档，避免自引用） |
+| `dist/TinyASR-Android-1.6.8-release.json` | 发布清单 JSON | 记录 APK、源码包、WASM、页面、模型清单、补丁的 SHA-256 与版本；写入后重新计算校验 |
+| `assets/licenses/CHANGELOG.md`（包内） | 含 1.6.8 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：**1.6.8**（versionCode 21）”） |
+| `assets/licenses/CHANGELOG_en.md`（包内） | 含 1.6.8 条目 | 与仓库 `CHANGELOG_en.md` 同步（“Current version: **1.6.8** (versionCode 21)”），无 CJK |
+| `assets/licenses/PRIVACY.md`、`CHANGES.md` 及 `PRIVACY_en.md`、`CHANGES_en.md`、`THIRD_PARTY_NOTICES.md`、`tinyasr-LICENSE.txt` | — | 与仓库对应文件逐字节同步（`APK_CHECK_OK` 校验；三份英文文档无 CJK） |
+| `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056`（v1.6.8 未改） |
+| `app/src/main/assets/web/index.html` | 108,508 字节 | 与包内一致；`d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2`（v1.6.5：检测优先；v1.6.8 未改） |
+| `app/src/main/assets/web/index_en.html` | 108,188 字节 | 与包内一致；`f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a`（v1.6.5：检测优先；v1.6.6–v1.6.8 未改） |
+| `app/src/main/assets/web/tinyasr.wasm` | 888,328 字节 | `6963555c6aaf2720409b1b76457e1f27f4788b3d2ac61b2b00aa480ce1a7cb7f`（v1.6.6 重编：overdue + commit 修复；v1.6.8 未改） |
+| `app/src/main/assets/web/tinyasr-relaxed.wasm` | 884,414 字节 | `68450da63ff7145c1c41ec8846118ff53c1c1f94dc9559bf3693739e048e1650`（v1.6.6 重编；v1.6.8 未改） |
+| 引擎源码补丁 | — | `tools/patches/tinyasr-session-overdue.patch`（v1.6.2）+ `tools/patches/tinyasr-session-commit.patch`（v1.6.6）；v1.6.8 未改 |
+| 原生界面语言映射 | 528 条（520 中文文案 + 8 标点辅助） | `tools/ui_i18n_en.json` → `tools/gen_ui_text.py` → `UiText.java`（585 行，含 2 行 SPDX 头）；`test_web_patch.py` 全量校验（v1.6.8 新增/移除键见 §B） |
+| 页面 i18n 替换 | 97 条 | `tools/web_i18n_en.json`；中文页 108,508 字节 / 英文页 108,188 字节（均无 CJK；v1.6.8 未改） |
+| 逻辑类（v1.6.8） | `MainActivity.java` 4,100 行；`DiagLog.java` 646 行；`LogFilter.java` 174 行；`UiText.java` 585 行（均含 2 行许可头） | Java 合计 20 类 / 9,043 行；`DiagnosticRedactor.java` 61 行未改，`DiagnosticPackTest` 50 项；`LogFilterTest` 31 项 |
+| 结构化事件日志 | `events.jsonl` + `events.old.jsonl` + 四条目诊断包 | 自 v1.6.4；v1.6.8 查看/导出合并当前与旧事件文件，清空同时删除两段；报告新增 `Log retention:`；脱敏逻辑保持 |
+| 截图 | 13 张 PNG（v1.6.8 未新增） | 均 1080×1920，最终 APK 或历史版本采集；v1.6.8 诊断对话框新增“刷新”按钮与搜索提示改动，`12-diagnostics-zh.png`/`13-diagnostics-en.png` 为 v1.6.3 历史截图，布局以实机为准 |
+| 测试 | **224 项** JVM 断言 + E2E（含 4 个虚拟麦克风实时用例）+ 发布工具测试 51 项 | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 31 / `UiTextTest` 33 + `MANIFEST_CHECK_OK` + `E2E_OK` + `RELEASE_ARTIFACT_TESTS_OK passed=51` + `SPDX_OK files=50` |
+| 发布门禁 | `tools/ci.ps1 -CheckRepro`（6 步） | `CI_OK ... release=ok`：`PATCH_TEST_OK`（中文 62 必需 + 11 禁止、英文 23 必需 + 无 CJK、i18n 528/520 检查）+ JVM 224 项 + `E2E_OK` + 两次构建 5 阶段 identical（`REPRODUCIBLE_OK`）+ `APK_CHECK_OK`（7 权限、20 类、36 条目、中英文页面与许可文档）+ `SPDX_OK`/`SOURCE_PACKAGE_OK`/`RELEASE_MANIFEST_OK` |
 | 签名证书（SHA-256） | — | `b2f7280033e7a71af466f9129d1d3188e5d1d2434ffaf0508fcaec12994f65c7`（同 1.1.x 起） |
-| 归档：`dist/old/TinyASR-Android-1.6.1.apk` | 924,148 字节 | `4557090c5543f0bc1db6308c012789e31cf2ac47111e730e42427e5b1ce99dc2`（v1.6.1 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.6.7.apk` | 1,022,679 字节 | `9bc4182d598b74cc62944f6a11e44a264987c60a53a98c62b0da6a2ef7739ae1`（v1.6.7 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.6.6.apk` | 1,018,583 字节 | `6fe3d1fae6b6a21903eb7f06b5831d5143de1b743555cf233d7e7f0393885354`（v1.6.6 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.6.5.apk` | 1,018,583 字节 | `9162ad5ecbbe5b4389fd2190a6e89e00392633c7ee10332752fb1ffb6107ed9f`（v1.6.5 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.6.4.apk` | 1,010,391 字节 | `1c18b01fc29f455946f674be2935398ceabc495a2a15fdf07a5a63731cd56ee2`（v1.6.4 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.6.3.apk` | 969,204 字节 | `b0cea4407d4f231dfb918d7ca462d287e1eef261cfe23df84e87fd24da9373ec`（v1.6.3 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.6.2.apk` | 961,012 字节 | `bfef8bca1e60a5dcd89d08a4638b1e1f53a32cb14fe646cb3512f4c3e2eb7861`（v1.6.2 原始交付） |
+| 归档：`dist/old/TinyASR-Android-1.6.1.apk` | 924,148 字节 | `4557090c5543f0bc1db6308c012789e31cf2ac47111e730e42427e5b1ce99dc2` |
 | 归档：`dist/old/TinyASR-Android-1.6.0.apk` | 874,926 字节 | `9644ca768d197018b752d382f4e6b77c8becf4589b735f692dd48ecef3105480` |
 | 归档：`dist/old/TinyASR-Android-1.5.1.apk` | 866,734 字节 | `c9a93c7cf5171674bc6cbde765962a577b70b362c6a776401e76b29cabc2dc6f` |
 | 归档：`dist/old/TinyASR-Android-1.5.0.apk` | 858,542 字节 | `e25e10b44f70cd180f06fd98932c811c53036201ee2a31ac7b037ca5482722dd` |
@@ -915,4 +1337,4 @@ E2E_OK
 | 归档：`dist/old/TinyASR-Android-1.4.2.apk` | 846,254 字节 | `a33a99b6390b829f2b059af62df1478e9b589b53fbfd44b9efe2805b5f2459ec`（同源 1.4.2 可复现重建） |
 | 归档：`dist/old/TinyASR-Android-1.4.1.apk` | 838,062 字节 | `345ff09b71c5620cefe2b21af80f663fd6b7a94b737bc8d3fd5a0d5a5efccd98` |
 
-历史版本校验和与验证记录见上文 §v1.6.1、§v1.6.0、§v1.5.1、§v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.6.1）归档在 `dist/old/`。
+历史版本校验和与验证记录见上文 §v1.6.7、§v1.6.6、§v1.6.5、§v1.6.4、§v1.6.3、§v1.6.2、§v1.6.1、§v1.6.0、§v1.5.1、§v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.6.7）归档在 `dist/old/`。

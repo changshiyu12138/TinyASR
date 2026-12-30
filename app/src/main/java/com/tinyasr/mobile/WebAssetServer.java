@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 package com.tinyasr.mobile;
 
 import static com.tinyasr.mobile.UiText.t;
@@ -527,6 +529,8 @@ final class WebAssetServer {
         try {
             FileInputStream in = new FileInputStream(dest);
             DiagLog.i("model", "cache hit: " + name + " (" + dest.length() + " bytes)");
+            DiagLog.event("phase", "model", "{\"phase\":\"model_cache_hit\",\"file\":\"" + name
+                    + "\",\"bytes\":" + dest.length() + "}");
             Map<String, String> headers = baseHeaders();
             headers.put("Content-Type", "application/gzip");
             headers.put("Content-Length", Long.toString(dest.length()));
@@ -611,6 +615,7 @@ final class WebAssetServer {
         st.updatedAt = System.currentTimeMillis();
 
         final long startAt = Math.max(0, resumeFrom);
+        final long streamStartedAt = SystemClock.elapsedRealtime();
         final PipedInputStream pin = new PipedInputStream(256 * 1024);
         final PipedOutputStream pout = new PipedOutputStream(pin);
         Thread worker = new Thread(() -> {
@@ -692,7 +697,11 @@ final class WebAssetServer {
                 st.status = DlState.DONE;
                 st.got = meta.size;
                 st.updatedAt = System.currentTimeMillis();
+                long durationMs = Math.max(0, SystemClock.elapsedRealtime() - streamStartedAt);
                 DiagLog.i("model", "model cached and verified: " + name + " (" + got + " bytes, sha256 " + digest.substring(0, 12) + "…)");
+                DiagLog.event("phase", "model", "{\"phase\":\"model_download\",\"file\":\"" + name
+                        + "\",\"bytes\":" + got + ",\"durationMs\":" + durationMs
+                        + ",\"resumedFrom\":" + startAt + "}");
                 try { pout.close(); } catch (IOException ignored) { }
                 enforceQuota(name);
             } catch (Exception e) {

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Host-side end-to-end test of the app's patched web page in desktop Chrome (Playwright).
 
 Serves app/src/main/assets/web as /web and the official models as /models, transcribes two
@@ -11,7 +13,7 @@ that is never part of the app or source release.
 
 Usage: python tools/e2e_web_test.py [--models DIR] [--en-wav FILE] [--zh-wav FILE]
 """
-import argparse, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, urllib.parse
+import argparse, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, time, urllib.parse, wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE_DIR = os.path.join(tempfile.gettempdir(), "tinyasr-e2e-samples")
@@ -55,7 +57,7 @@ def make_handler(web_dir, models_dir):
             p = urllib.parse.urlparse(self.path).path
             if p.startswith('/web/'):
                 rel = p[len('/web/'):]
-                if rel in ('index.html', 'tinyasr.wasm', 'tinyasr-relaxed.wasm'):
+                if rel in ('index.html', 'index_en.html', 'tinyasr.wasm', 'tinyasr-relaxed.wasm'):
                     fp = os.path.join(web_dir, rel)
                     ctype = 'text/html; charset=utf-8' if rel.endswith('.html') else 'application/wasm'
                 else:
@@ -85,6 +87,162 @@ def make_handler(web_dir, models_dir):
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+def run_live_detect_tests(pw, args, en_wav, zh_wav):
+    """v1.6.5: real-time auto-detect through Chrome's fake microphone (O-03).
+
+    Fresh profile, auto mode: a wrong default language must not be downloaded before tinylid
+    has detected the spoken language. With a remembered language the previous preload fast
+    path must still fetch that pack immediately.
+    """
+    cases = [
+        # label, wav, locale, expected language pack, CJK expected, saved language (None = fresh)
+        ('live-zh-in-en-locale', zh_wav, 'en-US', 'zh.tzf.gz', True, None),
+        ('live-en-in-zh-locale', en_wav, 'zh-CN', 'en-ru-uk.tzf.gz', False, None),
+        ('live-saved-en-preload', en_wav, 'en-US', 'en-ru-uk.tzf.gz', False, 'en'),
+    ]
+    all_ok = True
+    for label, wav, locale, expect_pack, want_cjk, saved_lang in cases:
+        browser = None
+        try:
+            browser = pw.chromium.launch(
+                executable_path=args.chrome, headless=True,
+                args=['--disable-gpu', '--autoplay-policy=no-user-gesture-required',
+                      '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+                      '--use-file-for-fake-audio-capture=' + os.path.abspath(wav)])
+            ctx = browser.new_context(bypass_csp=True, permissions=['microphone'], locale=locale)
+            page = ctx.new_page()
+            pack_reqs = []
+            errors = []
+            page.on('request', lambda r: pack_reqs.append(r.url.split('/')[-1])
+                    if ('/models/' in r.url and r.url.endswith('.tzf.gz')) else None)
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            page.goto(f'http://127.0.0.1:{args.port}/web/index.html')
+            page.wait_for_function("document.getElementById('status').textContent.includes('准备就绪')", timeout=90000)
+            if saved_lang is not None:
+                page.evaluate("(v) => localStorage.setItem('tinyasr.lang', v)", saved_lang)
+                page.reload()
+                page.wait_for_function("document.getElementById('status').textContent.includes('准备就绪')", timeout=90000)
+            ui_lang = page.evaluate('navigator.language')
+            saved = page.evaluate("localStorage.getItem('tinyasr.lang')")
+            started = time.time()
+            page.click('#mic')
+            first_pack_sec = None
+            plain = ''
+            for _ in range(90):
+                time.sleep(1)
+                if first_pack_sec is None and pack_reqs:
+                    first_pack_sec = time.time() - started
+                plain = page.evaluate('window.__tinyasrGetPlainText ? window.__tinyasrGetPlainText() : ""')
+                if len(plain.strip()) >= 8:
+                    break
+            if first_pack_sec is None and pack_reqs:
+                first_pack_sec = time.time() - started
+            if page.evaluate("!!(typeof recording !== 'undefined' && recording)"):
+                try:
+                    page.click('#mic')
+                except Exception:
+                    pass
+            page.wait_for_timeout(300)
+            packs = sorted(set(pack_reqs))
+            cjk = bool(re.search(r'[\u4e00-\u9fff]', plain))
+            status = page.locator('#status').inner_text()
+            print(f'[{label}] locale={ui_lang} saved={saved} packs={packs} first_pack_sec='
+                  f'{first_pack_sec if first_pack_sec is None else round(first_pack_sec, 2)} '
+                  f'chars={len(plain.strip())} cjk={cjk} status={status[:90]}')
+            case_ok = (ui_lang == locale and saved == saved_lang and packs == [expect_pack]
+                       and len(plain.strip()) >= 8 and cjk == want_cjk and not errors)
+            if saved_lang is not None and (first_pack_sec is None or first_pack_sec > 4.0):
+                print(f'[{label}] saved-language preload was not immediate', file=sys.stderr)
+                case_ok = False
+            if not case_ok:
+                all_ok = False
+                print(f'[{label}] FAILED plain={plain[:120]!r} errors={errors[:2]}', file=sys.stderr)
+        except Exception as e:
+            all_ok = False
+            print(f'[{label}] EXCEPTION: {e}', file=sys.stderr)
+        finally:
+            if browser is not None:
+                browser.close()
+    return all_ok
+
+def make_long_zh_sample(zh_wav, min_seconds=60.0):
+    """Repeat the supplied Chinese fixture into a continuous >=60 s 16 kHz mono WAV for the live-commit test."""
+    out = os.path.join(SAMPLE_DIR, 'long-zh-live.wav')
+    with wave.open(zh_wav, 'rb') as src:
+        if (src.getnchannels(), src.getsampwidth(), src.getframerate()) != (1, 2, 16000):
+            raise RuntimeError('live-commit test needs a 16 kHz mono 16-bit PCM WAV fixture')
+        nframes = src.getnframes()
+        raw = src.readframes(nframes)
+    if nframes <= 0:
+        raise RuntimeError('empty Chinese WAV fixture')
+    chunks, total = [], 0
+    while total < int(min_seconds * 16000):
+        chunks.append(raw)
+        total += nframes
+    with wave.open(out, 'wb') as dst:
+        dst.setnchannels(1)
+        dst.setsampwidth(2)
+        dst.setframerate(16000)
+        dst.writeframes(b''.join(chunks))
+    return out
+
+def run_live_continuous_commit_test(pw, args, zh_wav):
+    """v1.6.6 regression: long continuous Chinese speech must commit (not only show a partial draft).
+
+    Chinese full-context output is one single word piece for a long turn. Before v1.6.6 commit() required
+    ws.len() > 1 for its CAP cut, so the open region never shrank: no commits, timeline 0 segments, and the
+    worker fell behind real time until the backlog swallowed the rest of the recording.
+    """
+    label = 'live-long-zh-commit'
+    browser = None
+    try:
+        wav = make_long_zh_sample(zh_wav)
+        browser = pw.chromium.launch(
+            executable_path=args.chrome, headless=True,
+            args=['--disable-gpu', '--autoplay-policy=no-user-gesture-required',
+                  '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+                  '--use-file-for-fake-audio-capture=' + os.path.abspath(wav)])
+        ctx = browser.new_context(bypass_csp=True, permissions=['microphone'], locale='zh-CN')
+        page = ctx.new_page()
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(f'http://127.0.0.1:{args.port}/web/index.html')
+        page.wait_for_function("document.getElementById('status').textContent.includes('准备就绪')", timeout=90000)
+        page.evaluate("localStorage.setItem('tinyasr.lang', 'zh')")
+        page.reload()
+        page.wait_for_function("document.getElementById('status').textContent.includes('准备就绪')", timeout=90000)
+        page.click('#mic')
+        started = time.time()
+        snap, tr, eng = {}, {}, {}
+        for _ in range(80):
+            time.sleep(1)
+            snap = json.loads(page.evaluate("window.__tinyasrDiagnosticSnapshot ? window.__tinyasrDiagnosticSnapshot() : '{}'"))
+            tr = snap.get('transcript') or {}
+            eng = snap.get('engine') or {}
+            if tr.get('paragraphs', 0) > 0 and tr.get('timelineSegments', 0) > 0:
+                break
+        elapsed = time.time() - started
+        rec = snap.get('recording') or {}
+        active = bool(rec.get('active'))
+        audio_s = int(rec.get('audioSeconds') or 0)
+        if active:
+            page.click('#mic')
+            page.wait_for_timeout(1200)
+        print(f'[{label}] audio_s={audio_s} chars={tr.get("chars", 0)} paragraphs={tr.get("paragraphs", 0)} '
+              f'segments={tr.get("timelineSegments", 0)} elapsed={elapsed:.1f}s active={active} '
+              f'error={str(eng.get("lastError", ""))[:50]!r}')
+        ok = (active and audio_s >= 21 and tr.get('paragraphs', 0) > 0
+              and tr.get('timelineSegments', 0) > 0 and not errors)
+        if not ok:
+            print(f'[{label}] FAILED errors={errors[:2]}', file=sys.stderr)
+        return ok
+    except Exception as e:
+        print(f'[{label}] EXCEPTION: {e}', file=sys.stderr)
+        return False
+    finally:
+        if browser is not None:
+            browser.close()
 
 def main():
     ap = argparse.ArgumentParser()
@@ -369,7 +527,64 @@ def main():
         print(f'[recovery] file transcription after recovery: state={after.get("state")} chars={len(after.get("text") or "")}')
         if not (after.get('state') == 'done' and (after.get('text') or '').strip()):
             ok = False
+        # v1.6.3: English page automated E2E (previously only contract-tested and device-tested manually).
+        page.goto(f'http://127.0.0.1:{args.port}/web/index_en.html')
+        page.wait_for_function("document.getElementById('status').textContent.startsWith('Ready')", timeout=90000)
+        en_checks = page.evaluate("""() => ({
+            title: document.title,
+            mic: (document.getElementById('mic')?.textContent || '').trim(),
+      autoOption: Array.from(document.querySelectorAll('#model option')).some(o => (o.textContent || '').includes('Auto-detect language')),
+            charCount: document.getElementById('charCount')?.textContent || '',
+            hooks: typeof window.__tinyasrDiagnosticSnapshot === 'function'
+                && typeof window.__tinyasrSimulateEngineError === 'function'
+                && typeof window.__tinyasrGetTimelineEncoded === 'function',
+            cjk: /[\\u4e00-\\u9fff]/.test(document.body.innerText || '')
+        })""")
+        print('[English-page] ui:', en_checks)
+        if not (en_checks.get('title') == 'TinyASR Offline Transcription'
+                and 'Start recording' in en_checks.get('mic', '')
+                and en_checks.get('autoOption') and en_checks.get('hooks')
+                and en_checks.get('charCount') == '0 chars'):
+            ok = False
+        page.set_input_files('#file', en_wav)
+        page.wait_for_function(
+            "() => { const s = document.getElementById('status').textContent; "
+            "return s.startsWith('Done') && /transcribed|faster/.test(s); }", timeout=180000)
+        en_plain = page.evaluate('window.__tinyasrGetPlainText()')
+        en_tl = page.evaluate('window.__tinyasrTimelineData()')
+        en_status = page.locator('#status').inner_text()
+        en_snap = page.evaluate("JSON.parse(window.__tinyasrDiagnosticSnapshot())")
+        print(f'[English-page] status: {en_status}')
+        print(f'[English-page] transcript ({len(en_plain)} chars), segments={en_tl.get("segmentCount")}')
+        if not (len(en_plain.strip()) >= 30 and 'hello' in en_plain.lower()
+                and en_tl.get('segmentCount', 0) >= 1
+                and en_snap.get('transcript', {}).get('chars') == len(en_plain)
+                and 'text' not in en_snap.get('transcript', {})):
+            ok = False
+        # English page recovery: simulate an engine failure, wait for the rebuilt worker, then transcribe again.
+        page.evaluate("window.__tinyasrSimulateEngineError('RuntimeError: unreachable at simulated capacity_overflow')")
+        page.wait_for_function(
+            "() => { try { const s = JSON.parse(window.__tinyasrDiagnosticSnapshot()); "
+            "return s.page.ready && !s.page.engineDead && !s.page.engineRecovering && s.page.recoveryCount >= 1; } "
+            "catch (e) { return false; } }", timeout=30000)
+        en_recovered = page.locator('#status').inner_text()
+        print(f'[English-page] recovery status: {en_recovered[:90]}')
+        if 'recovered' not in en_recovered.lower():
+            ok = False
+        # Re-selecting the same fixture must still fire change: clear the file input first.
+        page.evaluate("() => { const f = document.getElementById('file'); if (f) f.value = ''; }")
+        page.set_input_files('#file', en_wav)
+        page.wait_for_function(
+            "() => { try { const s = JSON.parse(decodeURIComponent(window.__tinyasrGetLastTranscriptionEncoded())); "
+            "return s.state === 'done' && (s.text || '').trim().length >= 30; } catch (e) { return false; } }",
+            timeout=90000)
+        en_after = page.evaluate("JSON.parse(decodeURIComponent(window.__tinyasrGetLastTranscriptionEncoded()))")
+        print(f'[English-page] after recovery: state={en_after.get("state")} chars={len(en_after.get("text") or "")}')
+        if not (en_after.get('state') == 'done' and (en_after.get('text') or '').strip()):
+            ok = False
         browser.close()
+        ok = run_live_detect_tests(pw, args, en_wav, zh_wav) and ok
+        ok = run_live_continuous_commit_test(pw, args, zh_wav) and ok
     httpd.shutdown()
     print('E2E_OK' if ok else 'E2E_FAILED')
     return 0 if ok else 1

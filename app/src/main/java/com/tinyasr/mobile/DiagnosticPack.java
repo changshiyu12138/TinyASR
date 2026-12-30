@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 package com.tinyasr.mobile;
 
 import java.io.ByteArrayOutputStream;
@@ -14,16 +16,18 @@ import java.util.zip.ZipOutputStream;
  *   report.txt            human-readable device / app / page-state / log summary
  *   page-diagnostic.json  page state snapshot (counts and error text, never transcript text or audio)
  *   tinyasr.log           full raw application log
+ *   events.jsonl          v1.6.4 structured phase/event log (one JSON object per line; may be empty)
  */
 final class DiagnosticPack {
     private DiagnosticPack() { }
 
-    static byte[] buildZip(String report, String pageJson, String log) throws IOException {
+    static byte[] buildZip(String report, String pageJson, String log, String eventsJsonl) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(bos)) {
             put(zos, "report.txt", report == null ? "" : report);
             put(zos, "page-diagnostic.json", pageJson == null || pageJson.trim().isEmpty() ? "{}" : pageJson);
             put(zos, "tinyasr.log", log == null ? "" : log);
+            put(zos, "events.jsonl", eventsJsonl == null ? "" : eventsJsonl);
         }
         return bos.toByteArray();
     }

@@ -1,8 +1,10 @@
 #requires -Version 5.1
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 <#
 .SYNOPSIS
-  One-command release gate for TinyASR Android (v1.4.3): patch contract tests, JVM tests,
-  host E2E, APK build, optional reproducibility check and APK verification.
+  One-command release gate for TinyASR Android: patch contract tests, JVM tests, host E2E,
+  APK build, optional reproducibility check, APK verification and release artifacts.
 
 .DESCRIPTION
   Steps:
@@ -12,6 +14,9 @@
     4. build-apk.ps1           - signed APK (requires TINYASR_KS_PATH/TINYASR_KS_PASS; -SkipBuild to skip)
        with -CheckRepro: build twice and require identical final APK hash
     5. tools/check_apk.py       - signatures, zipalign, permissions, provider, assets, docs, dex
+    6. tools/test_release_artifacts.py + tools/release_artifacts.py - SPDX headers in all
+       project-owned sources, deterministic source package, release manifest (hashes/sizes),
+       and manifest verification (skippable with -SkipReleaseArtifacts)
 
   Version defaults are read from build-apk.ps1 unless -VersionName/-VersionCode are given.
   Exit code 0 and "CI_OK ..." when every enabled step passes.
@@ -26,6 +31,8 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipApkCheck,
     [switch]$SkipPatchTest,
+    [switch]$SkipReleaseArtifacts,
+    [string]$UpstreamDir = '',
     [switch]$CheckRepro
 )
 $ErrorActionPreference = 'Continue'
@@ -35,6 +42,8 @@ $tests = Join-Path $root 'tools\run-java-tests.ps1'
 $patchTest = Join-Path $root 'tools\test_web_patch.py'
 $e2e = Join-Path $root 'tools\e2e_web_test.py'
 $apkCheck = Join-Path $root 'tools\check_apk.py'
+$releaseTool = Join-Path $root 'tools\release_artifacts.py'
+$releaseTests = Join-Path $root 'tools\test_release_artifacts.py'
 
 function Fail([string]$message) {
     Write-Host ''
@@ -55,29 +64,32 @@ if (-not $VersionName -or $VersionCode -le 0) {
     }
 }
 if (-not $ModelsDir) { $ModelsDir = Join-Path (Split-Path -Parent $root) 'tinyasr\models' }
+if (-not $UpstreamDir) { $UpstreamDir = Join-Path (Split-Path -Parent $root) 'tinyasr' }
 $apkOut = Join-Path $root ("dist\TinyASR-Android-{0}.apk" -f $VersionName)
 Write-Host ("[CI] project={0}" -f $root)
 Write-Host ("[CI] version={0} ({1})  models={2}" -f $VersionName, $VersionCode, $ModelsDir)
+Write-Host ("[CI] upstream source={0}" -f $UpstreamDir)
 $e2eState = if ($SkipE2e) { 'skipped' } else { 'pending' }
 $reproState = if ($CheckRepro -and -not $SkipBuild) { 'pending' } else { 'skipped' }
+$releaseState = if ($SkipReleaseArtifacts) { 'skipped' } else { 'pending' }
 
 # ---------------------------------------------------------------- 1) web patch contract
 if ($SkipPatchTest) {
-    Write-Host '[CI 1/5] web patch contract: skipped'
+    Write-Host '[CI 1/6] web patch contract: skipped'
 } else {
-    Write-Host '[CI 1/5] web patch contract (tools/test_web_patch.py)...'
+    Write-Host '[CI 1/6] web patch contract (tools/test_web_patch.py)...'
     & python $patchTest --root $root
     if ($LASTEXITCODE -ne 0) { Fail 'web patch contract tests failed' }
 }
 
 # ---------------------------------------------------------------- 2) JVM tests
-Write-Host '[CI 2/5] JVM tests + manifest check (tools/run-java-tests.ps1)...'
+Write-Host '[CI 2/6] JVM tests + manifest check (tools/run-java-tests.ps1)...'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tests -ProjectRoot $root
 if ($LASTEXITCODE -ne 0) { Fail 'run-java-tests.ps1 failed' }
 
 # ---------------------------------------------------------------- 3) E2E
 if (-not $SkipE2e) {
-    Write-Host '[CI 3/5] host E2E (Playwright + Chrome)...'
+    Write-Host '[CI 3/6] host E2E (Playwright + Chrome)...'
     if (-not (Test-Path (Join-Path $ModelsDir 'en-ru-uk.tzf.gz')) -or
         -not (Test-Path (Join-Path $ModelsDir 'silero_vad.onnx.gz')) -or
         -not (Test-Path (Join-Path $ModelsDir 'tinylid.bin.gz')) -or
@@ -88,17 +100,17 @@ if (-not $SkipE2e) {
     if ($LASTEXITCODE -ne 0) { Fail 'e2e_web_test.py failed' }
     $e2eState = 'ok'
 } else {
-    Write-Host '[CI 3/5] host E2E: skipped (-SkipE2e)'
+    Write-Host '[CI 3/6] host E2E: skipped (-SkipE2e)'
 }
 
 # ---------------------------------------------------------------- 4) build (+ optional reproducibility)
 if ($SkipBuild) {
-    Write-Host '[CI 4/5] APK build: skipped (-SkipBuild)'
+    Write-Host '[CI 4/6] APK build: skipped (-SkipBuild)'
 } else {
     if ([string]::IsNullOrWhiteSpace($env:TINYASR_KS_PATH) -or [string]::IsNullOrWhiteSpace($env:TINYASR_KS_PASS)) {
         Fail 'TINYASR_KS_PATH / TINYASR_KS_PASS are not set; cannot build the signed APK'
     }
-    Write-Host '[CI 4/5] APK build (build-apk.ps1)...'
+    Write-Host '[CI 4/6] APK build (build-apk.ps1)...'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $buildScript -VersionName $VersionName -VersionCode $VersionCode -Sdk $Sdk
     if ($LASTEXITCODE -ne 0) { Fail 'build-apk.ps1 failed' }
     if ($CheckRepro) {
@@ -110,8 +122,8 @@ if ($SkipBuild) {
             if (-not (Test-Path $p)) { Fail ("repro check: missing stage artifact {0}" -f $s) }
             $first[$s] = (Get-FileHash $p -Algorithm SHA256).Hash.ToLower()
         }
-        Write-Host ('[CI 4/5] reproducibility: first build sha256={0}' -f $first[("dist\TinyASR-Android-{0}.apk" -f $VersionName)])
-        Write-Host '[CI 4/5] reproducibility: building a second time...'
+        Write-Host ('[CI 4/6] reproducibility: first build sha256={0}' -f $first[("dist\TinyASR-Android-{0}.apk" -f $VersionName)])
+        Write-Host '[CI 4/6] reproducibility: building a second time...'
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $buildScript -VersionName $VersionName -VersionCode $VersionCode -Sdk $Sdk
         if ($LASTEXITCODE -ne 0) { Fail 'second build-apk.ps1 failed' }
         $diff = @()
@@ -122,24 +134,41 @@ if ($SkipBuild) {
         }
         if ($diff.Count -gt 0) { Fail ("build is not reproducible; differing stages: " + ($diff -join ', ')) }
         $reproState = 'identical'
-        Write-Host '[CI 4/5] reproducibility: identical across two builds (REPRODUCIBLE_OK)'
+        Write-Host '[CI 4/6] reproducibility: identical across two builds (REPRODUCIBLE_OK)'
     }
 }
 
 # ---------------------------------------------------------------- 5) APK check
 if ($SkipApkCheck) {
-    Write-Host '[CI 5/5] APK verification: skipped (-SkipApkCheck)'
+    Write-Host '[CI 5/6] APK verification: skipped (-SkipApkCheck)'
 } else {
     if (-not (Test-Path $apkOut)) { Fail ("APK not found for verification: " + $apkOut) }
-    Write-Host '[CI 5/5] APK verification (tools/check_apk.py)...'
+    Write-Host '[CI 5/6] APK verification (tools/check_apk.py)...'
     & python $apkCheck --apk $apkOut --root $root --sdk $Sdk --version-name $VersionName --version-code $VersionCode
     if ($LASTEXITCODE -ne 0) { Fail 'check_apk.py failed' }
     $fi = Get-Item $apkOut
     $fh = (Get-FileHash $apkOut -Algorithm SHA256).Hash.ToLower()
     Write-Host ''
-    Write-Host ("CI_OK version={0} ({1}) apk={2} size={3} sha256={4} e2e={5} repro={6}" -f $VersionName, $VersionCode, $apkOut, $fi.Length, $fh, $e2eState, $reproState)
 }
-if ($SkipApkCheck) {
-    Write-Host ("CI_OK version={0} ({1}) apk_check=skipped e2e={2} repro={3}" -f $VersionName, $VersionCode, $e2eState, $reproState)
+
+# ---------------------------------------------------------------- 6) release artifacts
+if ($SkipReleaseArtifacts) {
+    Write-Host '[CI 6/6] release artifacts: skipped (-SkipReleaseArtifacts)'
+} else {
+    Write-Host '[CI 6/6] release artifacts: SPDX headers + source package + release manifest...'
+    & python $releaseTests
+    if ($LASTEXITCODE -ne 0) { Fail 'test_release_artifacts.py failed' }
+    & python $releaseTool --root $root --upstream $UpstreamDir --version-name $VersionName --version-code $VersionCode
+    if ($LASTEXITCODE -ne 0) { Fail 'release_artifacts.py failed' }
+    $releaseState = 'ok'
+}
+
+if (-not $SkipApkCheck) {
+    $fi = Get-Item $apkOut
+    $fh = (Get-FileHash $apkOut -Algorithm SHA256).Hash.ToLower()
+    Write-Host ''
+    Write-Host ("CI_OK version={0} ({1}) apk={2} size={3} sha256={4} e2e={5} repro={6} release={7}" -f $VersionName, $VersionCode, $apkOut, $fi.Length, $fh, $e2eState, $reproState, $releaseState)
+} else {
+    Write-Host ("CI_OK version={0} ({1}) apk_check=skipped e2e={2} repro={3} release={4}" -f $VersionName, $VersionCode, $e2eState, $reproState, $releaseState)
 }
 exit 0

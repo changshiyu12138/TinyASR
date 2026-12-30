@@ -1,0 +1,69 @@
+{
+  "application": "TinyASR Android",
+  "artifacts": {
+    "apk": {
+      "file": "dist/TinyASR-Android-1.6.8.apk",
+      "sha256": "6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290",
+      "size": 1030871
+    },
+    "sourcePackage": {
+      "file": "dist/TinyASR-Android-1.6.8-source.zip",
+      "sha256": "11cac166b42fb69b748cba133241c56c5ec50ff189ccac45cd60e11f3c11d574",
+      "size": 5843519
+    }
+  },
+  "license": {
+    "spdx": "GPL-3.0-or-later",
+    "spdxHeaderFiles": 50
+  },
+  "modelManifest": {
+    "file": "app/src/main/assets/model-manifest.json",
+    "files": 41,
+    "revision": "fd84d0d9d53869464859e521b7e783ddae89f056",
+    "sha256": "61da794a5d148f63d39c8444e4c04ae74ceaa33795ca9e4844824db88122f42e"
+  },
+  "pages": [
+    {
+      "file": "app/src/main/assets/web/index.html",
+      "sha256": "d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2",
+      "size": 108508
+    },
+    {
+      "file": "app/src/main/assets/web/index_en.html",
+      "sha256": "f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a",
+      "size": 108188
+    }
+  ],
+  "patches": [
+    {
+      "file": "tools/patches/tinyasr-session-commit.patch",
+      "sha256": "307b4788f975442997dded96b686bf293c48522563cd51dda634d654f8aff45a",
+      "size": 3144
+    },
+    {
+      "file": "tools/patches/tinyasr-session-overdue.patch",
+      "sha256": "b082a5e5e2236f1a1061519cdd05ea03342a20efd530f2b4db9d299933afc0d0",
+      "size": 1177
+    }
+  ],
+  "schema": 1,
+  "upstream": {
+    "baseCommit": "39021c5372df3d311c9968583c60331e03ab097b",
+    "repository": "dkaraush/tinyasr",
+    "snapshot": "patched working tree in the source package (patches listed below)"
+  },
+  "versionCode": 21,
+  "versionName": "1.6.8",
+  "wasm": [
+    {
+      "file": "app/src/main/assets/web/tinyasr-relaxed.wasm",
+      "sha256": "68450da63ff7145c1c41ec8846118ff53c1c1f94dc9559bf3693739e048e1650",
+      "size": 884414
+    },
+    {
+      "file": "app/src/main/assets/web/tinyasr.wasm",
+      "sha256": "6963555c6aaf2720409b1b76457e1f27f4788b3d2ac61b2b00aa480ce1a7cb7f",
+      "size": 888328
+    }
+  ]
+}

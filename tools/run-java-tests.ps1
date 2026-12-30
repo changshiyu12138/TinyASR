@@ -1,4 +1,6 @@
 #requires -Version 5.1
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 <#
 .SYNOPSIS
   Runs the plain-JVM tests that do not need the Android SDK or a device.
@@ -24,7 +26,7 @@ $out = Join-Path $root 'build\java-tests'
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-Write-Host '[1/3] javac (PcmResampler + UiText + DiagnosticPack + bridges + tests)...'
+Write-Host '[1/3] javac (PcmResampler + UiText + DiagnosticPack + LogFilter + bridges + tests)...'
 $files = @(
     (Join-Path $src 'PcmResampler.java'),
     (Join-Path $src 'ResumePlanner.java'),
@@ -33,6 +35,8 @@ $files = @(
     (Join-Path $src 'SubtitleFormatter.java'),
     (Join-Path $src 'UiText.java'),
     (Join-Path $src 'DiagnosticPack.java'),
+    (Join-Path $src 'DiagnosticRedactor.java'),
+    (Join-Path $src 'LogFilter.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\PcmResamplerBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\ResumePlannerBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\QuotaPlannerBridge.java'),
@@ -40,18 +44,20 @@ $files = @(
     (Join-Path $testSrc 'com\tinyasr\mobile\SubtitleBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\UiTextBridge.java'),
     (Join-Path $testSrc 'com\tinyasr\mobile\DiagnosticPackBridge.java'),
+    (Join-Path $testSrc 'com\tinyasr\mobile\LogFilterBridge.java'),
     (Join-Path $testSrc 'PcmResamplerTest.java'),
     (Join-Path $testSrc 'ResumePlannerTest.java'),
     (Join-Path $testSrc 'QuotaPlannerTest.java'),
     (Join-Path $testSrc 'RecordingNamingTest.java'),
     (Join-Path $testSrc 'SubtitleTest.java'),
     (Join-Path $testSrc 'DiagnosticPackTest.java'),
+    (Join-Path $testSrc 'LogFilterTest.java'),
     (Join-Path $testSrc 'UiTextTest.java')
 )
 & javac -encoding UTF-8 --release 11 -d $out @files
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 
-Write-Host '[2/3] PcmResamplerTest + ... + SubtitleTest + DiagnosticPackTest + UiTextTest...'
+Write-Host '[2/3] PcmResamplerTest + ... + SubtitleTest + DiagnosticPackTest + LogFilterTest + UiTextTest...'
 & java -cp $out PcmResamplerTest
 $resamplerExit = $LASTEXITCODE
 & java -cp $out ResumePlannerTest
@@ -64,9 +70,11 @@ $recordingExit = $LASTEXITCODE
 $subtitleExit = $LASTEXITCODE
 & java -cp $out DiagnosticPackTest
 $diagnosticPackExit = $LASTEXITCODE
+& java -cp $out LogFilterTest
+$logFilterExit = $LASTEXITCODE
 & java -cp $out UiTextTest
 $uiTextExit = $LASTEXITCODE
-$unitExit = if ($resamplerExit -eq 0 -and $plannerExit -eq 0 -and $quotaExit -eq 0 -and $recordingExit -eq 0 -and $subtitleExit -eq 0 -and $diagnosticPackExit -eq 0 -and $uiTextExit -eq 0) { 0 } else { 1 }
+$unitExit = if ($resamplerExit -eq 0 -and $plannerExit -eq 0 -and $quotaExit -eq 0 -and $recordingExit -eq 0 -and $subtitleExit -eq 0 -and $diagnosticPackExit -eq 0 -and $logFilterExit -eq 0 -and $uiTextExit -eq 0) { 0 } else { 1 }
 
 Write-Host '[3/3] model manifest consistency (python)...'
 python (Join-Path $root 'tools\check_manifest.py')
@@ -77,5 +85,5 @@ if ($unitExit -eq 0 -and $manifestExit -eq 0) {
     Write-Host 'JAVA_TESTS_OK'
     exit 0
 }
-Write-Host ("JAVA_TESTS_FAILED (resampler={0}, planner={1}, quota={2}, recording={3}, subtitle={4}, diagnosticPack={5}, uiText={6}, manifest={7})" -f $resamplerExit, $plannerExit, $quotaExit, $recordingExit, $subtitleExit, $diagnosticPackExit, $uiTextExit, $manifestExit)
+Write-Host ("JAVA_TESTS_FAILED (resampler={0}, planner={1}, quota={2}, recording={3}, subtitle={4}, diagnosticPack={5}, logFilter={6}, uiText={7}, manifest={8})" -f $resamplerExit, $plannerExit, $quotaExit, $recordingExit, $subtitleExit, $diagnosticPackExit, $logFilterExit, $uiTextExit, $manifestExit)
 exit 1

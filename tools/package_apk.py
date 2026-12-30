@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Insert classes.dex into the aapt2-linked APK without altering existing entries' compression."""
 import sys, zipfile
 

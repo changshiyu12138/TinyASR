@@ -8,4 +8,6 @@
     <string name="btn_timeline">时间轴</string>
     <string name="btn_models">模型缓存</string>
     <string name="btn_logs">菜单</string>
+    <string name="webview_desc">语音转写内容</string>
+    <string name="loading_desc">正在加载页面</string>
 </resources>

@@ -1,4 +1,6 @@
 #requires -Version 5.1
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 <#
 .SYNOPSIS
   Builds, aligns and signs the TinyASR Android APK using only Android SDK build-tools + JDK
@@ -16,14 +18,15 @@
         $env:TINYASR_KEY_ALIAS = optional, default "tinyasr"
       Alternatively pass -KsPath / -KsPass / -KeyAlias. No key is generated or stored here.
 
-  Library document sync: LICENSE, THIRD_PARTY_NOTICES.md, CHANGES.md, PRIVACY.md and CHANGELOG.md
-  from the project root are copied into app/src/main/assets/licenses/ before packaging so the
-  in-app About/license/update dialogs always show the current documents.
+  Library document sync: LICENSE, THIRD_PARTY_NOTICES.md, CHANGES.md, PRIVACY.md, CHANGELOG.md
+  and their English copies (*_en.md) from the project root are copied into
+  app/src/main/assets/licenses/ before packaging so the in-app About/license/update dialogs
+  always show the current documents in the selected UI language.
 #>
 param(
     [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'D:\tools\android-sdk' }),
-[string]$VersionName = '1.6.2',
-[int]$VersionCode = 15,
+[string]$VersionName = '1.6.8',
+[int]$VersionCode = 21,
     [string]$KsPath = $env:TINYASR_KS_PATH,
     [string]$KsPass = $env:TINYASR_KS_PASS,
     [string]$KeyAlias = $(if ($env:TINYASR_KEY_ALIAS) { $env:TINYASR_KEY_ALIAS } else { 'tinyasr' })
@@ -62,6 +65,9 @@ $licenseAssets = @{
     'CHANGES.md'             = 'CHANGES.md'
     'PRIVACY.md'             = 'PRIVACY.md'
     'CHANGELOG.md'           = 'CHANGELOG.md'
+    'CHANGES_en.md'          = 'CHANGES_en.md'
+    'PRIVACY_en.md'          = 'PRIVACY_en.md'
+    'CHANGELOG_en.md'        = 'CHANGELOG_en.md'
 }
 foreach ($srcName in $licenseAssets.Keys) {
     $srcPath = Join-Path $root $srcName

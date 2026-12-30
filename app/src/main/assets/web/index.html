@@ -767,15 +767,19 @@ $("model").onchange = fillLangs;
 $("mic").onclick = async () => {
   if (recording) { stopMic(); return; }
   fileMode = false; $("player").style.display = "none"; $("save").hidden = true;
+  const saved = auto() ? savedLang() : null;
   const startLang = auto() ? lastLang() : null;
-  const mi = auto() ? MODEL_OF[startLang] : +$("model").value;
+  const mi = auto() ? (saved ? MODEL_OF[saved] : -1) : +$("model").value;
+  const detectFirst = auto() && !saved;
   busy(true);
   try {
-    if (!loaded[MODELS[mi].file]) status("正在下载模型…");
-    await getModel(mi);
+    if (!detectFirst) {
+      if (!loaded[MODELS[mi].file]) status("正在下载模型…");
+      await getModel(mi);
+    }
     recAudio = [];
     newPara();  // a new recording, a new paragraph
-    const rec = { lang: startLang, file: MODELS[mi].file, step: 0, busy: false, done: false, para: paras[paras.length - 1] };
+    const rec = { lang: detectFirst ? null : startLang, file: detectFirst ? null : MODELS[mi].file, step: 0, busy: false, waiting: detectFirst, done: false, para: paras[paras.length - 1] };
     let peak = 0, heard = 0, raw = true;
     const onChunk = x => {
       for (const v of x) peak = Math.max(peak, Math.abs(v));
@@ -793,20 +797,22 @@ $("mic").onclick = async () => {
           status(`麦克风“${esc(t?.label || "default")}”没有声音（${st.sampleRate || recording.ctx.sampleRate} Hz，峰值 ${peak ? (20 * Math.log10(peak)).toFixed(0) + " dBFS" : "0"}）：可能被静音，或未选择到正确的输入设备。`);
         }
       }
-      recAudio.push(x.slice()); worker.postMessage({ type: "audio", x }, [x.buffer]);
+      recAudio.push(x.slice());
+      if (!rec.waiting) worker.postMessage({ type: "audio", x }, [x.buffer]);
       if (auto()) autoStep(rec);
     };
     const { stream, ctx } = await openMic(true, onChunk);
-    worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()), context: window.__tinyasrGetContext() });
-    recording = { stream, ctx, rec };
+    if (!detectFirst) worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()), context: window.__tinyasrGetContext() });
+    recording = { stream, ctx, rec, startedAt: Date.now() };
     $("mic").disabled = false; $("mic").textContent = "■ 停止"; $("mic").classList.add("on");
-    status(auto() ? `正在聆听…（${esc(langName(startLang))}，正在检测语言）` : "正在聆听…");
+    if (detectFirst) status("正在聆听…");
+    else status(auto() ? `正在聆听…（${esc(langName(startLang))}，正在检测语言）` : "正在聆听…");
   } catch (err) { busy(false); status("麦克风：" + esc(err.message)); }
 };
 // one detection at a time, at 1, 2 and 5 s of speech (pauses do not count); a sure answer that is not the current language switches
 // (the model downloads if needed; the recording so far is replayed into it)
 function autoStep(rec) {
-  if (rec.busy || rec.done || rec.step >= LID_AT.length) return;
+  if (rec.busy || rec.switching || rec.done || rec.step >= LID_AT.length) return;
   const [sec, minP] = LID_AT[rec.step], n = recAudio.reduce((a, c) => a + c.length, 0);
   if (n < sec * 16000) return;
   rec.busy = true;
@@ -814,10 +820,13 @@ function autoStep(rec) {
   verdict(x, sec, minP).then(r => {
     rec.busy = false;
     if (r !== undefined) rec.step++;  // that much speech heard: the next check waits for more
+    if (rec.switching || rec.done) return;  // another switch or Stop is already handling this recording
     if (!r) return;
     if (!r.sure) return;  // not sure: keep going (the next check hears more; at Stop the likeliest may be taken)
     if (!(r.lang in MODEL_OF)) {
-      if (recording?.rec === rec) status(`正在聆听…听起来像 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%），但暂无对应模型；继续使用 ${esc(langName(rec.lang))}`);
+      if (rec.lang) {
+        if (recording?.rec === rec) status(`正在聆听…听起来像 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%），但暂无对应模型；继续使用 ${esc(langName(rec.lang))}`);
+      } else if (recording?.rec === rec) status("正在聆听…");
       return;
     }
     if (r.lang === rec.lang) {
@@ -836,30 +845,58 @@ async function finalCheck(rec) {
   const n = recAudio.reduce((a, c) => a + c.length, 0), x = new Float32Array(n);
   let k = 0; for (const c of recAudio) { x.set(c, k); k += c.length; }
   const sec = speechOnly(x).length / 16000;
-  if (sec < 0.5 || sec > 30) return;  // long recordings: the checks while recording decided (or the language stays)
-  const r = await verdict(x, sec, 0.6);
-  if (!r) return;
-  if (r.sure) {
-    if (!(r.lang in MODEL_OF)) return;
-    saveLang(r.lang);
-    if (r.lang !== rec.lang) switchTo(rec, r);
-    return;
+  let best = null;
+  if (sec >= 0.5 && sec <= 30) {
+    const r = await verdict(x, sec, 0.6);
+    if (rec.confirmed || rec.switching) return;
+    if (r) {
+      best = r;
+      if (r.sure) {
+        if (r.lang in MODEL_OF) {
+          saveLang(r.lang);
+          if (r.lang !== rec.lang) { rec.confirmed = true; switchTo(rec, r); return; }
+        }
+      } else {
+        // not sure (a short phrase, or noise): tinylid's likeliest language, unless that is little more than a guess (see
+        // LID_MOVE); then the recording stays in the language it was recognized in
+        const t = likeliest(r);
+        if (t && t.p >= LID_MOVE && t.lang !== rec.lang) { rec.confirmed = true; switchTo(rec, t, false); return; }
+      }
+    }
   }
-  // not sure (a short phrase, or noise): tinylid's likeliest language, unless that is little more than a guess (see
-  // LID_MOVE); then the recording stays in the language it was recognized in
-  const t = likeliest(r);
-  if (t && t.p >= LID_MOVE && t.lang !== rec.lang) switchTo(rec, t, false);
+  if (rec.waiting && !rec.confirmed) {
+    // v1.6.5: detect-first could not settle a language before Stop; use the likeliest / remembered / default one and transcribe the buffered audio.
+    let fallbackLang = null;
+    if (!savedLang() && best) {
+      const t = likeliest(best);
+      if (t) fallbackLang = t.lang;
+    }
+    if (!fallbackLang) fallbackLang = savedLang() || lastLang();
+    if (!(fallbackLang in MODEL_OF)) fallbackLang = lastLang();
+    rec.confirmed = true;
+    switchTo(rec, { lang: fallbackLang, p: 0 }, true, true);
+  }
 }
-async function switchTo(rec, r, sure = true) {
+async function switchTo(rec, r, sure = true, fallback = false) {
   const mi = MODEL_OF[r.lang];
-  if (recording?.rec === rec) status(`正在聆听…切换到 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%）${loaded[MODELS[mi].file] ? "" : "，正在下载模型"}`);
-  await getModel(mi);
-  if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile
-  rec.lang = r.lang; rec.file = MODELS[mi].file;
-  const live = recording?.rec === rec;
-  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live, context: window.__tinyasrGetContext() });
-  const what = `${esc(langName(r.lang))}（${sure ? "已检测" : "最可能，不确定"}，${Math.round(100 * r.p)}%）`;
-  status(live ? `正在聆听…${what}` : `完成：${what}`);
+  const firstModel = !!rec.waiting;
+  rec.switching = true;
+  try {
+    if (firstModel) {
+      if (recording?.rec === rec) status("正在下载模型…");
+    }
+    else if (recording?.rec === rec) status(`正在聆听…切换到 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%）${loaded[MODELS[mi].file] ? "" : "，正在下载模型"}`);
+    await getModel(mi);
+    if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile
+    rec.lang = r.lang; rec.file = MODELS[mi].file;
+    const live = recording?.rec === rec;
+    rec.waiting = false;
+    worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live, context: window.__tinyasrGetContext() });
+    const what = fallback ? `${esc(langName(r.lang))}` : `${esc(langName(r.lang))}（${sure ? "已检测" : "最可能，不确定"}，${Math.round(100 * r.p)}%）`;
+    status(live ? `正在聆听…${what}` : `完成：${what}`);
+  } finally {
+    rec.switching = false;
+  }
 }
 // The microphone at the device's own rate (a 16 kHz AudioContext on a 48 kHz input gives silence on some setups),
 // resampled to 16 kHz in the worklet (linear interpolation over a 3-tap average), 40 ms pieces to onChunk.
@@ -996,6 +1033,9 @@ boot().catch(err => status("启动失败：" + esc(err.message) + "。请检查�
     try { if (window.tinyasrAndroid && tinyasrAndroid.log) tinyasrAndroid.log(level, tag, String(msg).slice(0, 3500)); } catch (e) {}
   }
   window.__tinyasrLog = log;
+  window.__tinyasrDiagEvent = function (kind, payload) {
+    try { if (window.tinyasrAndroid && tinyasrAndroid.event) tinyasrAndroid.event(String(kind), JSON.stringify(payload || {})); } catch (e) {}
+  };
 
   window.addEventListener('error', function (ev) {
     log('ERROR', 'js-error', (ev.message || 'error') + ' @ ' + (ev.filename || '') + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0));
@@ -1768,6 +1808,27 @@ boot().catch(err => status("启动失败：" + esc(err.message) + "。请检查�
         log("INFO", "engine", "engine ready after recovery; recoveries=" + ENGINE.recoveries);
         try { status("识别引擎已恢复，已保留已识别的文字。请重新开始录音或选择文件。"); } catch (e) {}
       }
+    } else if (m.type === "loaded") {
+      try {
+        window.__tinyasrDiagEvent("phase", { phase: "model_loaded", file: String(m.file || ""), ms: Math.round(Number(m.ms) || 0) });
+      } catch (e) {}
+    } else if (m.type === "events") {
+      try {
+        var live = (typeof recording !== "undefined" && recording) ? recording : null;
+        var rec = live && live.rec;
+        if (rec && !rec._firstTextAt) {
+          var evs = m.ev || [], hasText = false;
+          for (var di = 0; di < evs.length; di++) {
+            var de = evs[di] || {};
+            if ((de.words && de.words.length) || (de.open && de.open.length) || (de.tail && de.tail.length)) { hasText = true; break; }
+          }
+          if (hasText) {
+            rec._firstTextAt = Date.now();
+            var startedAt = (typeof live.startedAt === "number") ? live.startedAt : rec._firstTextAt;
+            window.__tinyasrDiagEvent("phase", { phase: "first_text", ms: Math.max(0, rec._firstTextAt - startedAt), lang: String(rec.lang || ""), model: String(rec.file || "") });
+          }
+        }
+      } catch (e) {}
     }
   };
   (function () {

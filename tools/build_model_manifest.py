@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Generate assets/model-manifest.json (size + SHA-256) from the pinned HF model snapshot.
 
 Usage: python tools/build_model_manifest.py <hf_models_dir>

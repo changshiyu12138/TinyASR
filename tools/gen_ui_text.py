@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Generate app/src/main/java/com/tinyasr/mobile/UiText.java from tools/ui_i18n_en.json.
 
 The JSON maps the Chinese source literals (the keys passed to UiText.t) to English.
@@ -12,7 +14,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "tools", "ui_i18n_en.json")
 DST = os.path.join(ROOT, "app", "src", "main", "java", "com", "tinyasr", "mobile", "UiText.java")
 
-HEADER = '''package com.tinyasr.mobile;
+HEADER = '''// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
+package com.tinyasr.mobile;
 
 import java.util.Collections;
 import java.util.HashMap;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 package com.tinyasr.mobile;
 
 /** Official TinyASR model/component files this app may download and cache. Generated from

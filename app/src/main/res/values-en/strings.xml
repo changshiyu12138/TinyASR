@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TinyASR Voice</string>
     <string name="app_title">TinyASR Offline Transcription</string>
@@ -8,4 +8,6 @@
     <string name="btn_timeline">Timeline</string>
     <string name="btn_models">Model cache</string>
     <string name="btn_logs">Menu</string>
+    <string name="webview_desc">Transcription content</string>
+    <string name="loading_desc">Loading page</string>
 </resources>

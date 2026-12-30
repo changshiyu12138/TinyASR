@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Release gate for a built TinyASR APK (v1.4.3).
 
 Verifies, without a device:
@@ -38,18 +40,22 @@ REQUIRED_CLASSES = [
     "MainActivity", "WebAssetServer", "RecordingStore", "RecordingProvider",
     "SubtitleFormatter", "RecordingNaming", "ResumePlanner", "QuotaPlanner",
     "PcmResampler", "NativeMic", "BackgroundRecordingService", "DownloadService", "AppSettings",
-    "AllowedModels", "DiagLog", "UiText", "UiLocale", "DiagnosticPack",
+    "AllowedModels", "DiagLog", "UiText", "UiLocale", "DiagnosticPack", "DiagnosticRedactor", "LogFilter",
 ]
 REQUIRED_ASSETS = [
     "assets/web/index.html", "assets/web/index_en.html", "assets/web/tinyasr.wasm", "assets/web/tinyasr-relaxed.wasm",
     "assets/model-manifest.json", "assets/licenses/CHANGELOG.md", "assets/licenses/PRIVACY.md",
     "assets/licenses/CHANGES.md", "assets/licenses/THIRD_PARTY_NOTICES.md",
-    "assets/licenses/tinyasr-LICENSE.txt",
+    "assets/licenses/tinyasr-LICENSE.txt", "assets/licenses/CHANGELOG_en.md",
+    "assets/licenses/PRIVACY_en.md", "assets/licenses/CHANGES_en.md",
 ]
 DOC_MAP = [
     ("CHANGELOG.md", "assets/licenses/CHANGELOG.md"),
     ("PRIVACY.md", "assets/licenses/PRIVACY.md"),
     ("CHANGES.md", "assets/licenses/CHANGES.md"),
+    ("CHANGELOG_en.md", "assets/licenses/CHANGELOG_en.md"),
+    ("PRIVACY_en.md", "assets/licenses/PRIVACY_en.md"),
+    ("CHANGES_en.md", "assets/licenses/CHANGES_en.md"),
     ("THIRD_PARTY_NOTICES.md", "assets/licenses/THIRD_PARTY_NOTICES.md"),
     ("LICENSE", "assets/licenses/tinyasr-LICENSE.txt"),
 ]
@@ -58,6 +64,7 @@ PAGE_MARKERS = [
     "__tinyasrWavChunk", "__tinyasrRecordingMeta", "__tinyasrImportSharedFile",
     "__tinyasrNativeStopRecording", "__tinyasrGetTimelineEncoded",
     "__tinyasrRecordingTimelineEncoded", "__tinyasrTimelineData",
+    "__tinyasrDiagEvent", 'phase: "first_text"', 'phase: "model_loaded"',
     "also after resizes or manual scrolls",
 ]
 OLD_PERMISSION_CHECK_NOTE = "If a permission is added/removed, update EXPECTED_PERMISSIONS here and the docs/PRIVACY.md."
@@ -148,6 +155,11 @@ def main():
         if asset_name in names and os.path.isfile(rp):
             check("packaged %s identical to repo %s" % (asset_name, repo_name),
                   sha256_bytes(z.read(asset_name)) == sha256(rp))
+    for en_name in ("CHANGELOG_en.md", "PRIVACY_en.md", "CHANGES_en.md"):
+        asset_name = "assets/licenses/" + en_name
+        if asset_name in names:
+            en_doc = z.read(asset_name).decode("utf-8", errors="replace")
+            check("packaged %s contains no CJK characters" % en_name, not re.search(r"[\u4e00-\u9fff]", en_doc))
     if "assets/licenses/CHANGELOG.md" in names:
         ch = z.read("assets/licenses/CHANGELOG.md").decode("utf-8", errors="replace")
         m = re.search(r"当前版本：\*\*([^*]+)\*\*（versionCode (\d+)）", ch)
@@ -156,6 +168,14 @@ def main():
             check("CHANGELOG current versionName matches %s" % args.version_name, m.group(1) == args.version_name, m.group(1))
         if m and args.version_code:
             check("CHANGELOG current versionCode matches %s" % args.version_code, int(m.group(2)) == args.version_code, m.group(2))
+    if "assets/licenses/CHANGELOG_en.md" in names:
+        ch_en = z.read("assets/licenses/CHANGELOG_en.md").decode("utf-8", errors="replace")
+        m_en = re.search(r"Current version: \*\*([^*]+)\*\* \(versionCode (\d+)\)", ch_en)
+        check("packaged English CHANGELOG has a current-version line", bool(m_en), ch_en[:100])
+        if m_en and args.version_name:
+            check("English CHANGELOG current versionName matches %s" % args.version_name, m_en.group(1) == args.version_name, m_en.group(1))
+        if m_en and args.version_code:
+            check("English CHANGELOG current versionCode matches %s" % args.version_code, int(m_en.group(2)) == args.version_code, m_en.group(2))
 
     # ---- classes.dex ----
     if "classes.dex" in names:

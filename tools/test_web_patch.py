@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Contract tests for the generated Android web page (v1.4.3 release gate).
 
 Two layers:
@@ -56,6 +58,19 @@ REQUIRED_MARKERS = [
     'window.__tinyasrEngineError(m.text, m.diag)',
     'worker.onmessage = (window.__tinyasrOnWorker || onWorker)',
     'tinyasrAndroid.onEngineError',
+    'window.__tinyasrDiagEvent',
+    'tinyasrAndroid.event',
+    'startedAt: Date.now()',
+    'rec._firstTextAt',
+    'phase: "first_text"',
+    'phase: "model_loaded"',
+    # v1.6.5: detect-first auto mode on first use
+    'const detectFirst = auto() && !saved;',
+    'waiting: detectFirst',
+    'if (!rec.waiting) worker.postMessage({ type: "audio", x }, [x.buffer]);',
+    'if (rec.waiting && !rec.confirmed)',
+    'const firstModel = !!rec.waiting;',
+    'if (rec.switching || rec.done) return;',
     '__diag = { wasmMemoryBytes:',
     'tinyasr_file_set_context',
     'tinyasr_session_set_context',
@@ -89,6 +104,7 @@ FORBIDDEN_MARKERS = [
     '■ Stop',
     '● Record',
     'postMessage({ type: "error", text: String(err && err.stack || err) })',
+    'const mi = auto() ? MODEL_OF[startLang] : +$("model").value;',
 ]
 SHOULD_BE_ABSENT_EXACT = [
     'navigator.serviceWorker.register("sw.js")',
@@ -96,7 +112,7 @@ SHOULD_BE_ABSENT_EXACT = [
 ENGLISH_MARKERS = [
     '<html lang="en">',
     '<title>TinyASR Offline Transcription</title>',
-    'Auto-detect language (recommended)',
+    'Auto-detect language',
     '● Start recording',
     '■ Stop',
     'The transcript will appear here.',
@@ -112,6 +128,11 @@ ENGLISH_MARKERS = [
     'window.__tinyasrDiagnosticSnapshot',
     'window.__tinyasrOnWorker',
     'window.__tinyasrRecoverEngine',
+    'window.__tinyasrDiagEvent',
+    'phase: "first_text"',
+    'phase: "model_loaded"',
+    'const firstModel = !!rec.waiting;',
+    'if (rec.waiting && !rec.confirmed)',
 ]
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 FMT_RE = re.compile(r"%(?:\d+\$)?[-+ #0,(]*\d*(?:\.\d+)?[a-zA-Z%]")

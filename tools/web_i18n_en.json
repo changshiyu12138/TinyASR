@@ -41,7 +41,7 @@
   ],
   [
     "<option value=\"auto\">自动检测语言（推荐）</option>",
-    "<option value=\"auto\">Auto-detect language (recommended)</option>"
+    "<option value=\"auto\">Auto-detect language</option>"
   ],
   [
     "dl.innerHTML = `正在下载 ${esc(M.name)} 模型… <progress value=\"${a}\" max=\"${b || 1}\"></progress> ${(a / 1e6).toFixed(1)} / ${(b / 1e6).toFixed(1)} MB`;",
@@ -112,8 +112,8 @@
     "if (recording?.rec === rec) status(`Listening… switching to ${esc(langName(r.lang))} (${Math.round(100 * r.p)}%)${loaded[MODELS[mi].file] ? \"\" : \", downloading its model\"}`);"
   ],
   [
-    "const what = `${esc(langName(r.lang))}（${sure ? \"已检测\" : \"最可能，不确定\"}，${Math.round(100 * r.p)}%）`;",
-    "const what = `${esc(langName(r.lang))} (${sure ? \"detected\" : \"likeliest, not sure\"}, ${Math.round(100 * r.p)}%)`;"
+    "const what = fallback ? `${esc(langName(r.lang))}` : `${esc(langName(r.lang))}（${sure ? \"已检测\" : \"最可能，不确定\"}，${Math.round(100 * r.p)}%）`;",
+    "const what = fallback ? `${esc(langName(r.lang))}` : `${esc(langName(r.lang))} (${sure ? \"detected\" : \"likeliest, not sure\"}, ${Math.round(100 * r.p)}%)`;"
   ],
   [
     "status(live ? `正在聆听…${what}` : `完成：${what}`);",
@@ -382,5 +382,9 @@
   [
     "引擎恢复失败，请重新打开应用。可在“菜单 → 诊断日志 → 下载诊断”导出诊断包。",
     "Could not recover the engine. Reopen the app; you can download a diagnostic bundle from Menu → Diagnostic log → Download."
+  ],
+  [
+    "\"正在聆听…\"",
+    "\"Listening…\""
   ]
 ]

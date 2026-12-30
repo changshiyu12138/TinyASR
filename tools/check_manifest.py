@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Validates that the shipped model manifest matches the model allow-list.
 
 Checks (all must pass before shipping):

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 TinyASR Android contributors
 """Build the Android app's web assets from the official TinyASR web demo.
 
 Source: D:\\codes\\tinyasr\\web (commit 39021c5 of dkaraush/tinyasr, GPL-3.0-or-later).
@@ -255,6 +257,41 @@ function applyContext(kind, target, ctx) {
             raise SystemExit(f"string not found: {old!r}")
         html = html.replace(old, new)
 
+    # v1.6.4: record when the live recording started so the page can report first-text latency.
+    html = must_replace(html,
+        '    recording = { stream, ctx, rec };\n',
+        '    recording = { stream, ctx, rec, startedAt: Date.now() };\n')
+
+    # v1.6.5: O-03 detect-first auto mode on first use (no remembered language): record first, detect with tinylid,
+    # then download/load only the detected language model; the saved-language and manual-model paths keep preloading.
+    html = must_replace(html,
+        '  const startLang = auto() ? lastLang() : null;\n  const mi = auto() ? MODEL_OF[startLang] : +$("model").value;\n',
+        '  const saved = auto() ? savedLang() : null;\n  const startLang = auto() ? lastLang() : null;\n  const mi = auto() ? (saved ? MODEL_OF[saved] : -1) : +$("model").value;\n  const detectFirst = auto() && !saved;\n')
+    html = must_replace(html,
+        '    if (!loaded[MODELS[mi].file]) status("正在下载模型…");\n    await getModel(mi);\n    recAudio = [];\n    newPara();  // a new recording, a new paragraph\n    const rec = { lang: startLang, file: MODELS[mi].file, step: 0, busy: false, done: false, para: paras[paras.length - 1] };\n',
+        '    if (!detectFirst) {\n      if (!loaded[MODELS[mi].file]) status("正在下载模型…");\n      await getModel(mi);\n    }\n    recAudio = [];\n    newPara();  // a new recording, a new paragraph\n    const rec = { lang: detectFirst ? null : startLang, file: detectFirst ? null : MODELS[mi].file, step: 0, busy: false, waiting: detectFirst, done: false, para: paras[paras.length - 1] };\n')
+    html = must_replace(html,
+        '      recAudio.push(x.slice()); worker.postMessage({ type: "audio", x }, [x.buffer]);\n      if (auto()) autoStep(rec);\n',
+        '      recAudio.push(x.slice());\n      if (!rec.waiting) worker.postMessage({ type: "audio", x }, [x.buffer]);\n      if (auto()) autoStep(rec);\n')
+    html = must_replace(html,
+        '    worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()), context: window.__tinyasrGetContext() });\n    recording = { stream, ctx, rec, startedAt: Date.now() };\n    $("mic").disabled = false; $("mic").textContent = "■ 停止"; $("mic").classList.add("on");\n    status(auto() ? `正在聆听…（${esc(langName(startLang))}，正在检测语言）` : "正在聆听…");\n',
+        '    if (!detectFirst) worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()), context: window.__tinyasrGetContext() });\n    recording = { stream, ctx, rec, startedAt: Date.now() };\n    $("mic").disabled = false; $("mic").textContent = "■ 停止"; $("mic").classList.add("on");\n    if (detectFirst) status("正在聆听…");\n    else status(auto() ? `正在聆听…（${esc(langName(startLang))}，正在检测语言）` : "正在聆听…");\n')
+    html = must_replace(html,
+        'function autoStep(rec) {\n  if (rec.busy || rec.done || rec.step >= LID_AT.length) return;\n',
+        'function autoStep(rec) {\n  if (rec.busy || rec.switching || rec.done || rec.step >= LID_AT.length) return;\n')
+    html = must_replace(html,
+        '  verdict(x, sec, minP).then(r => {\n    rec.busy = false;\n    if (r !== undefined) rec.step++;  // that much speech heard: the next check waits for more\n    if (!r) return;\n',
+        '  verdict(x, sec, minP).then(r => {\n    rec.busy = false;\n    if (r !== undefined) rec.step++;  // that much speech heard: the next check waits for more\n    if (rec.switching || rec.done) return;  // another switch or Stop is already handling this recording\n    if (!r) return;\n')
+    html = must_replace(html,
+        '    if (!(r.lang in MODEL_OF)) {\n      if (recording?.rec === rec) status(`正在聆听…听起来像 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%），但暂无对应模型；继续使用 ${esc(langName(rec.lang))}`);\n      return;\n    }\n',
+        '    if (!(r.lang in MODEL_OF)) {\n      if (rec.lang) {\n        if (recording?.rec === rec) status(`正在聆听…听起来像 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%），但暂无对应模型；继续使用 ${esc(langName(rec.lang))}`);\n      } else if (recording?.rec === rec) status("正在聆听…");\n      return;\n    }\n')
+    html = must_replace(html,
+        "async function finalCheck(rec) {\n  if (rec.confirmed || !recAudio.length) return;\n  const n = recAudio.reduce((a, c) => a + c.length, 0), x = new Float32Array(n);\n  let k = 0; for (const c of recAudio) { x.set(c, k); k += c.length; }\n  const sec = speechOnly(x).length / 16000;\n  if (sec < 0.5 || sec > 30) return;  // long recordings: the checks while recording decided (or the language stays)\n  const r = await verdict(x, sec, 0.6);\n  if (!r) return;\n  if (r.sure) {\n    if (!(r.lang in MODEL_OF)) return;\n    saveLang(r.lang);\n    if (r.lang !== rec.lang) switchTo(rec, r);\n    return;\n  }\n  // not sure (a short phrase, or noise): tinylid's likeliest language, unless that is little more than a guess (see\n  // LID_MOVE); then the recording stays in the language it was recognized in\n  const t = likeliest(r);\n  if (t && t.p >= LID_MOVE && t.lang !== rec.lang) switchTo(rec, t, false);\n}\n",
+        "async function finalCheck(rec) {\n  if (rec.confirmed || !recAudio.length) return;\n  const n = recAudio.reduce((a, c) => a + c.length, 0), x = new Float32Array(n);\n  let k = 0; for (const c of recAudio) { x.set(c, k); k += c.length; }\n  const sec = speechOnly(x).length / 16000;\n  let best = null;\n  if (sec >= 0.5 && sec <= 30) {\n    const r = await verdict(x, sec, 0.6);\n    if (rec.confirmed || rec.switching) return;\n    if (r) {\n      best = r;\n      if (r.sure) {\n        if (r.lang in MODEL_OF) {\n          saveLang(r.lang);\n          if (r.lang !== rec.lang) { rec.confirmed = true; switchTo(rec, r); return; }\n        }\n      } else {\n        // not sure (a short phrase, or noise): tinylid's likeliest language, unless that is little more than a guess (see\n        // LID_MOVE); then the recording stays in the language it was recognized in\n        const t = likeliest(r);\n        if (t && t.p >= LID_MOVE && t.lang !== rec.lang) { rec.confirmed = true; switchTo(rec, t, false); return; }\n      }\n    }\n  }\n  if (rec.waiting && !rec.confirmed) {\n    // v1.6.5: detect-first could not settle a language before Stop; use the likeliest / remembered / default one and transcribe the buffered audio.\n    let fallbackLang = null;\n    if (!savedLang() && best) {\n      const t = likeliest(best);\n      if (t) fallbackLang = t.lang;\n    }\n    if (!fallbackLang) fallbackLang = savedLang() || lastLang();\n    if (!(fallbackLang in MODEL_OF)) fallbackLang = lastLang();\n    rec.confirmed = true;\n    switchTo(rec, { lang: fallbackLang, p: 0 }, true, true);\n  }\n}\n")
+    html = must_replace(html,
+        'async function switchTo(rec, r, sure = true) {\n  const mi = MODEL_OF[r.lang];\n  if (recording?.rec === rec) status(`正在聆听…切换到 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%）${loaded[MODELS[mi].file] ? "" : "，正在下载模型"}`);\n  await getModel(mi);\n  if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile\n  rec.lang = r.lang; rec.file = MODELS[mi].file;\n  const live = recording?.rec === rec;\n  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live, context: window.__tinyasrGetContext() });\n  const what = `${esc(langName(r.lang))}（${sure ? "已检测" : "最可能，不确定"}，${Math.round(100 * r.p)}%）`;\n  status(live ? `正在聆听…${what}` : `完成：${what}`);\n}\n',
+        'async function switchTo(rec, r, sure = true, fallback = false) {\n  const mi = MODEL_OF[r.lang];\n  const firstModel = !!rec.waiting;\n  rec.switching = true;\n  try {\n    if (firstModel) {\n      if (recording?.rec === rec) status("正在下载模型…");\n    }\n    else if (recording?.rec === rec) status(`正在聆听…切换到 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%）${loaded[MODELS[mi].file] ? "" : "，正在下载模型"}`);\n    await getModel(mi);\n    if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile\n    rec.lang = r.lang; rec.file = MODELS[mi].file;\n    const live = recording?.rec === rec;\n    rec.waiting = false;\n    worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live, context: window.__tinyasrGetContext() });\n    const what = fallback ? `${esc(langName(r.lang))}` : `${esc(langName(r.lang))}（${sure ? "已检测" : "最可能，不确定"}，${Math.round(100 * r.p)}%）`;\n    status(live ? `正在聆听…${what}` : `完成：${what}`);\n  } finally {\n    rec.switching = false;\n  }\n}\n')
+
     # ---- we do not ship sw.js; drop the service-worker reload branch (single-thread WASM only) ----
     html, n = re.subn(r"// threads need the page cross-origin isolated.*?\n}\nboot\(\)\.catch", "boot().catch", html, flags=re.S)
     if n != 1:
@@ -344,6 +381,9 @@ main > h1, main > .sub { display: none; }
     try { if (window.tinyasrAndroid && tinyasrAndroid.log) tinyasrAndroid.log(level, tag, String(msg).slice(0, 3500)); } catch (e) {}
   }
   window.__tinyasrLog = log;
+  window.__tinyasrDiagEvent = function (kind, payload) {
+    try { if (window.tinyasrAndroid && tinyasrAndroid.event) tinyasrAndroid.event(String(kind), JSON.stringify(payload || {})); } catch (e) {}
+  };
 
   window.addEventListener('error', function (ev) {
     log('ERROR', 'js-error', (ev.message || 'error') + ' @ ' + (ev.filename || '') + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0));
@@ -1116,6 +1156,27 @@ main > h1, main > .sub { display: none; }
         log("INFO", "engine", "engine ready after recovery; recoveries=" + ENGINE.recoveries);
         try { status("识别引擎已恢复，已保留已识别的文字。请重新开始录音或选择文件。"); } catch (e) {}
       }
+    } else if (m.type === "loaded") {
+      try {
+        window.__tinyasrDiagEvent("phase", { phase: "model_loaded", file: String(m.file || ""), ms: Math.round(Number(m.ms) || 0) });
+      } catch (e) {}
+    } else if (m.type === "events") {
+      try {
+        var live = (typeof recording !== "undefined" && recording) ? recording : null;
+        var rec = live && live.rec;
+        if (rec && !rec._firstTextAt) {
+          var evs = m.ev || [], hasText = false;
+          for (var di = 0; di < evs.length; di++) {
+            var de = evs[di] || {};
+            if ((de.words && de.words.length) || (de.open && de.open.length) || (de.tail && de.tail.length)) { hasText = true; break; }
+          }
+          if (hasText) {
+            rec._firstTextAt = Date.now();
+            var startedAt = (typeof live.startedAt === "number") ? live.startedAt : rec._firstTextAt;
+            window.__tinyasrDiagEvent("phase", { phase: "first_text", ms: Math.max(0, rec._firstTextAt - startedAt), lang: String(rec.lang || ""), model: String(rec.file || "") });
+          }
+        }
+      } catch (e) {}
     }
   };
   (function () {

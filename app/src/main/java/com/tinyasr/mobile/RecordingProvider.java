@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 package com.tinyasr.mobile;
 
 import android.content.ContentProvider;
@@ -21,6 +23,7 @@ import java.util.List;
  * URIs:
  *   - {@code content://<authority>/recordings/<file>} for regular files directly inside {@code files/recordings/}
  *   - {@code content://<authority>/subtitles/<file>} for temporary subtitle files inside {@code cache/subtitles/}
+ *   - {@code content://<authority>/diagnostics/<file>} for a diagnostic ZIP in {@code cache/diagnostics/} (v1.6.3)
  *
  * Only regular files directly inside the mapped directory are served; path traversal is rejected.
  * The provider is not exported; grants are per-URI through the share intent.
@@ -29,6 +32,7 @@ public class RecordingProvider extends ContentProvider {
     static final String AUTHORITY_SUFFIX = ".files";
     static final String PATH = "recordings";
     static final String PATH_SUBTITLES = "subtitles";
+    static final String PATH_DIAGNOSTICS = "diagnostics";
 
     static String authority(Context ctx) {
         return ctx.getPackageName() + AUTHORITY_SUFFIX;
@@ -64,6 +68,26 @@ public class RecordingProvider extends ContentProvider {
         return dir;
     }
 
+    /** Content URI for a temporary diagnostic ZIP in {@code cache/diagnostics/} (v1.6.3). */
+    static Uri diagnosticUriFor(Context ctx, File file) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(authority(ctx))
+                .appendPath(PATH_DIAGNOSTICS)
+                .appendPath(file.getName())
+                .build();
+    }
+
+    /** Ensures the private cache directory used for shared diagnostic bundles exists. */
+    static File diagnosticDir(Context ctx) {
+        File dir = new File(ctx.getCacheDir(), PATH_DIAGNOSTICS);
+        if (!dir.isDirectory()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
     @Override
     public boolean onCreate() {
         return true;
@@ -77,6 +101,7 @@ public class RecordingProvider extends ContentProvider {
         if (name.endsWith(".json")) return "application/json";
         if (name.endsWith(".srt")) return "application/x-subrip";
         if (name.endsWith(".vtt")) return "text/vtt";
+        if (name.endsWith(".zip")) return "application/zip";
         return "audio/wav";
     }
 
@@ -124,6 +149,8 @@ public class RecordingProvider extends ContentProvider {
             dir = new File(ctx.getFilesDir(), RecordingStore.DIR);
         } else if (PATH_SUBTITLES.equals(kind)) {
             dir = subtitleDir(ctx);
+        } else if (PATH_DIAGNOSTICS.equals(kind)) {
+            dir = diagnosticDir(ctx);
         } else {
             throw new FileNotFoundException("unknown provider path: " + kind);
         }

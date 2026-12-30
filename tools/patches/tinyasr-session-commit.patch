@@ -1,0 +1,51 @@
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -446,24 +446,38 @@
+         }
+         let at = |j: usize| ((ws[j].te + ws[j + 1].t) / 2.0 * SR as f64).round() as i64;
+         // a sentence end that the next sentence has already followed, once the re-decode heard SURE of audio after it
+         // and the one before wrote it there too (one over a short stretch can end a sentence at a pause that more
+-        // audio shows to go on; the open text is on screen either way)
+-        if let Some(j) = (0..ws.len().saturating_sub(1)).rev().find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang])) {
+-            let heard = (self.full_at as f64 / SR as f64 - ws[j].te) >= SURE;
+-            if !heard || !self.prev_ends.iter().any(|(te, w)| (te - ws[j].te).abs() < 0.12 && *w == norm(&ws[j].w)) {
+-                return;
+-            }
++        // audio shows to go on; the open text is on screen either way).
++        // Android patch (v1.6.6): the latest sentence end in `open` may still be changing or have less than SURE audio
++        // after it. Returning early on that one blocked every commit during continuous speech (the latest end is
++        // almost always near the tail), so the open region never shrank. Find the newest end that is actually stable
++        // and followed by enough audio; older confirmed ends are safe to freeze even if a newer one is still pending.
++        if let Some(j) = (0..ws.len().saturating_sub(1)).rev().find(|&j| {
++            is_end(&ws[j].w, &self.m.asr.langs[self.lang])
++                && (self.full_at as f64 / SR as f64 - ws[j].te) >= SURE
++                && self.prev_ends.iter().any(|(te, w)| (te - ws[j].te).abs() < 0.12 && *w == norm(&ws[j].w))
++        }) {
+             let cut = at(j);
+             self.freeze(j + 1, cut, SR);
+             return;
+         }
+         // no dot: when the re-decoded audio passes CAP, cut at the longest pause between words
+-        if self.dec_len > CAP && ws.len() > 1 {
+-            if let Some(j) = longest_pause(ws) {
+-                let cut = at(j);
+-                self.freeze(j + 1, cut, CTX);
++        if self.dec_len > CAP {
++            if ws.len() > 1 {
++                if let Some(j) = longest_pause(ws) {
++                    let cut = at(j);
++                    self.freeze(j + 1, cut, CTX);
++                    return;
++                }
+             }
++            // Android patch (v1.6.6): a long Chinese turn can be one single word piece with no boundary to cut
++            // at (ws.len() == 1), so the branch above never fires and the open region grows without bound.
++            // Freeze the entire open region at the current end. Do not carry left context across this forced
++            // mid-phrase cut: Chinese text is one word piece, and a context word that starts before open0 would
++            // be dropped by `w.t >= o0` in the next re-decode, losing everything up to the next punctuation.
++            let cut = self.pos;
++            self.freeze(ws.len(), cut, 0);
+         }
+     }
+ 
+     /// The sentence is over (end of utterance): freeze the open text, words the re-decode did not give taken from the

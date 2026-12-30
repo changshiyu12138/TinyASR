@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 import com.tinyasr.mobile.UiTextBridge;
 
 /** v1.6.1: interface language detection and English string lookup (plain JVM, no Android). */

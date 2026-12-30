@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TinyASR Android contributors
 package com.tinyasr.mobile;
 
 import java.util.Collections;
@@ -24,7 +26,6 @@ final class UiText {
         m.put("停止录音", "Stop recording");
         m.put("(诊断日志尚未初始化)", "(Diagnostic log not initialized yet)");
         m.put("(暂无日志)", "(No logs yet)");
-        m.put("(仅显示最近日志；更早内容已滚动)\n", "(Showing recent logs only; earlier entries have scrolled off)\n");
         m.put("(读取日志失败: ", "(Failed to read logs: ");
         m.put(" [INFO] [diag] 日志已清空\n", " [INFO] [diag] Log cleared\n");
         m.put("[diag] 日志已清空", "[diag] log cleared");
@@ -371,7 +372,6 @@ final class UiText {
         m.put("【模型与诊断】\n", "[Models and diagnostics]\n");
         m.put("• APK 不内置模型：按需下载 + 固定版本 + SHA-256 校验 + 缓存复用\n", "• No models bundled in the APK: on-demand download, pinned revision, SHA-256 verification and cache reuse\n");
         m.put("• 下载管理：进度/取消/暂停/继续/断点续传、下载前剩余空间检查、仅 Wi‑Fi、缓存配额（v1.6.0）\n", "• Download controls: progress/cancel/pause/resume, resume after interruption, free-space check before download, Wi‑Fi-only and cache quota (v1.6.0)\n");
-        m.put("• 模型缓存查看/清除、诊断日志查看/复制/保存/清空\n", "• View/clear model cache; view/copy/save/clear the diagnostic log\n");
         m.put("• 开源许可、第三方组件通知、隐私政策、版本更新信息应用内可查", "• Open-source licenses, third-party notices, privacy policy and version notes are available in the app");
         m.put("功能清单", "Feature list");
         m.put("查看版本更新信息", "View updates");
@@ -396,7 +396,6 @@ final class UiText {
         m.put("停止录音（默认）", "Stop recording (default)");
         m.put("停止录音（默认，切回后点开始录音继续）", "Stop recording (default; tap Start recording to continue when you return)");
         m.put("继续录音（前台服务 + 常驻通知，后台持续转写）", "Continue recording (foreground service + ongoing notification, keeps transcribing in background)");
-        m.put("切到后台时", "When going to the background");
         m.put("已设置：", "Set: ");
         m.put("录音文件设置", "Recording file settings");
         m.put("录音结束后自动保存：", "Auto-save after recording: ");
@@ -512,8 +511,42 @@ final class UiText {
         m.put("下载诊断包", "Download bundle");
         m.put("• 权限状态、麦克风尝试、模型下载与校验结果、错误信息\n", "• Permission state, microphone attempts, model download/verification results and error messages\n");
         m.put("• 页面引擎状态（录音/音频统计、转写字数、恢复次数）与错误堆栈\n\n", "• Page engine state (recording/audio stats, transcript character count, recovery count) and error stack\n");
-        m.put("诊断日志（查看 / 下载 / 复制）", "Diagnostic log (view / download / copy)");
-        m.put("隐私：语音识别与转写在本机完成，音频与转写内容不上传服务器；仅首次使用/下载新语言包时访问 huggingface.co、hf-mirror.com 等官方模型源。诊断日志与诊断包只保存在本机，只有您主动点“下载/复制”才会离开设备；包含设备型号、系统属性、WebView 版本、页面引擎状态与错误信息，不包含转写正文。\n\n", "Privacy: speech recognition and transcription run on this device; audio and transcripts are never uploaded. The network is used only for first-time setup or downloading new language packs from official model sources such as huggingface.co and hf-mirror.com. The diagnostic log and diagnostic bundles stay on this device and leave it only when you tap “Download/Copy”; they include device model, system properties, WebView version, page engine state and error messages, but no transcript text.\n\n");
+        m.put("搜索日志：关键词，或 tag:page-status / level:error", "Search log: keyword, or tag:page-status / level:error");
+        m.put("搜索诊断日志", "Search diagnostic log");
+        m.put("暂无日志", "No log entries");
+        m.put("共 ", "Total ");
+        m.put(" 条日志", " entries");
+        m.put("匹配 ", "Matched ");
+        m.put("没有匹配的日志。", "No matching log entries.");
+        m.put("没有可复制的日志", "No log entries to copy");
+        m.put("分享诊断", "Share");
+        m.put("分享诊断包？", "Share diagnostic bundle?");
+        m.put("诊断包只用于排查问题，包含设备、WebView、页面引擎状态与日志，不含转写正文或音频。\n\n分享后会通过系统分享面板交给您选择的应用，请自行决定是否分享给他人。", "The diagnostic bundle is only used for troubleshooting and contains device, WebView, page engine state and logs; no transcript text or audio.\n\nIt will be handed to the app you choose via the system share sheet; decide for yourself whether to share it.");
+        m.put("分享", "Share");
+        m.put("TinyASR 诊断包", "TinyASR diagnostic bundle");
+        m.put("分享诊断包", "Share diagnostic bundle");
+        m.put("分享诊断包失败：", "Could not share diagnostic bundle: ");
+        m.put("通知权限：", "Notification permission: ");
+        m.put("（点按管理）", " (tap to manage)");
+        m.put("录音文件设置…", "Recording file settings…");
+        m.put("无需授权（Android 12 及以下）", "Not required (Android 12 and below)");
+        m.put("已允许", "Allowed");
+        m.put("未允许", "Not allowed");
+        m.put("未知", "Unknown");
+        m.put("Android 12 及以下无需通知权限", "Notification permission is not required on Android 12 and below");
+        m.put("通知权限未允许", "Notification permission not allowed");
+        m.put("未允许通知时，下载/后台录音进度不会显示在状态栏；下载与录音本身仍会继续。可前往系统设置开启通知。", "Without notification permission, download and background-recording progress will not appear in the status bar; downloads and recording still continue. You can enable notifications in system settings.");
+        m.put("通知设置", "Notification settings");
+        m.put("无法打开系统设置", "Could not open system settings");
+        m.put("诊断日志（搜索 / 筛选 / 下载 / 分享）", "Diagnostic log (search / filter / download / share)");
+        m.put("• 模型缓存查看/清除、诊断日志搜索/筛选/复制/下载/分享/清空\n", "• Model cache view/clear; diagnostic log search/filter/copy/download/share/clear\n");
+        m.put("隐私：语音识别与转写在本机完成，音频与转写内容不上传服务器；仅首次使用/下载新语言包时访问 huggingface.co、hf-mirror.com 等官方模型源。诊断日志与诊断包只保存在本机，只有您主动点“下载/复制/分享”才会离开设备；包含设备型号、系统属性、WebView 版本、页面引擎状态与错误信息，不包含转写正文。\n\n", "Privacy: speech recognition and transcription run on this device; audio and transcripts are never uploaded. The network is used only for first-time setup or downloading new language packs from official model sources such as huggingface.co and hf-mirror.com. The diagnostic log and diagnostic bundles stay on this device and leave it only when you tap “Download/Copy/Share”; they include device model, system properties, WebView version, page engine state and error messages, but no transcript text.\n\n");
+        m.put("脱敏导出（隐藏设备标识、系统属性及日志中的路径与文件名）", "Redacted export (hide device identifiers, system properties, and paths/filenames in logs)");
+        m.put("出错：", "Error: ");
+        m.put("复制失败", "Copy failed");
+        m.put("刷新", "Refresh");
+        m.put("清空诊断日志？", "Clear diagnostic log?");
+        m.put("将清空当前日志、滚动日志与结构化事件，且无法恢复。建议先下载诊断包保存需要的内容。", "This clears the current log, the rotated log and structured events; it cannot be undone. Download a diagnostic bundle first if you need to keep it.");
         EN = Collections.unmodifiableMap(m);
     }
 
