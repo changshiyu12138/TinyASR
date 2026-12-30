@@ -56,7 +56,7 @@ CI_OK version=1.7.0 (23) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.7.0
   - 主机门禁：`pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint -Sdk /opt/android-sdk -ModelsDir /mnt/d/codes/tinyasr/models -UpstreamDir /mnt/d/codes/tinyasr` → 退出码 0，`PATCH_TEST_OK`、`JAVA_TESTS_OK`、`E2E skipped`、`ANDROID_LINT_TESTS_OK passed=35`、`LINT_OK errors=0 warnings=41`、`CI_OK version=1.7.0 (23) apk_check=skipped e2e=skipped repro=skipped release=skipped`。
   - Linux 构建与 APK 校验（在 `/tmp` 的工程副本中用临时测试密钥，非发布密钥）：`build-apk.ps1` 退出码 0，APK `1,059,615` 字节；`check_apk.py --apk ... --root /tmp/tinyasr-linux-build --sdk /opt/android-sdk --version-name 1.7.0 --version-code 23 --cert-sha256 <临时证书指纹>` 退出码 0，`APK_CHECK_OK ... size=1059615 sha256=5fdc693fd65027071873ce707f5e5b2cfffaf81aea3d36632aa968ff58c3a60d entries=37`（SHA-256 因临时密钥与 Windows 发布密钥不同而不同，不代表发布产物）。
   - 限制：Linux 未运行主机 E2E（无 SAPI 语音夹具）；未验证 Linux 两次构建可复现性或跨 OS 字节一致；macOS 未测。
-- **GitHub Actions 工作流**：`.github/workflows/ci.yml` 的 YAML 已在本地用 PyYAML 解析（`jobs: host, apk-smoke`；12 + 6 个步骤）；`host` 的 Windows/Ubuntu 步骤与 `apk-smoke` 的关键命令在本地分别验证过，但**工作流尚未在 GitHub Actions 实际运行**（本次未 push）。Actions 首次运行结果应在推送后补充到本报告；当前不能声称托管 CI 已跑通。
+- **GitHub Actions 工作流**：`.github/workflows/ci.yml` 的 YAML 已在本地用 PyYAML 解析（`jobs: host, apk-smoke`；当前 `host` 11 步、`apk-smoke` 5 步）。**首次托管运行 [#9](https://github.com/rickqi/TinyASR/actions/runs/52721840366)（2026-12-30，提交 `bcdf130…`）状态 SUCCESS**：Windows host、Ubuntu host、Ubuntu `apk-smoke` 三个作业均成功（`apk-smoke` 约 35 秒，使用临时测试密钥构建 APK 并完成 `check_apk` 校验）；Windows host 因 runner 未安装 Zira+Huihui 语音而自动跳过 E2E 并写 notice，Ubuntu host 始终跳过 E2E。首次推送与调试期间 run #1–#8 的失败均已定位并修复：`actions/checkout` 在 SHA-256 仓库按提交 SHA 拉取失败 → 改为 `git init --object-format=sha256` + 按 `GITHUB_REF` fetch 重试并校验 `GITHUB_SHA`；`android-actions/setup-android@v3` 在 Node 24 环境失败 → 改用 runner 预装 Android SDK 并校验/按需 `sdkmanager` 安装；Windows Python 重定向输出 cp1252 导致 `test_web_patch.py` 打印中文标记名时 `UnicodeEncodeError` → workflow 顶层设置 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`。工作流不需要 Secret，也不产出发布签名 APK。随包 `CHANGELOG*`/`CHANGES*` 保留发布时点（推送前）的措辞，以保持 APK 字节不变；托管 CI 实际结果以本报告、README 与 Actions 页面为准。
 
 ### C. 变更摘要
 
@@ -68,7 +68,7 @@ CI_OK version=1.7.0 (23) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.7.0
 
 ### D. 限制
 
-- **托管运行未发生**：工作流仅本地解析与本地命令验证；GitHub Actions 上的实际 runner 结果、模型缓存命中与 Windows 语音可用性待首次 push 后确认。
+- **托管运行**：首次托管运行 run #9 已通过三个作业（见 §B）；但 Windows/Ubuntu 托管 host 均跳过 E2E（Windows 缺 Zira+Huihui 语音；Ubuntu 按配置），托管 `apk-smoke` 仅使用临时测试密钥；Linux 主机 E2E 未运行，macOS 未测。
 - **平台限制**：Windows 托管 E2E 依赖镜像中已安装 Zira/Huihui SAPI 语音，缺失时自动跳过；Ubuntu 始终跳过 E2E；macOS 未测。发布签名与渠道分发（GitHub Release/AAB）仍为人工/后续工作。
 - **Lint/SAST**：仅接入 Android Lint，当前 0 error / 41 warning；Warning 未修复、未建立 baseline，也未接入独立 SAST。`-WithLint` 默认关闭，需显式启用（托管工作流已启用）。
 - **可复现性**：仅验证 Windows 同机同工具链同签名密钥两次构建一致；Linux 仅一次临时密钥构建与静态校验，未比较跨 OS 字节；APK 与源码包的发布哈希以 `dist/TinyASR-Android-1.7.0-release.json` 为准。
