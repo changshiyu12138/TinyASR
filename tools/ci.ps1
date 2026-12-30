@@ -36,18 +36,28 @@ param(
     [switch]$SkipReleaseArtifacts,
     [string]$UpstreamDir = '',
     [string]$SmokeAvd = '',
-    [switch]$CheckRepro
+    [switch]$CheckRepro,
+    [switch]$WithLint
 )
 $ErrorActionPreference = 'Continue'
 $root = (Resolve-Path $ProjectRoot).Path
 $buildScript = Join-Path $root 'build-apk.ps1'
-$tests = Join-Path $root 'tools\run-java-tests.ps1'
-$patchTest = Join-Path $root 'tools\test_web_patch.py'
-$e2e = Join-Path $root 'tools\e2e_web_test.py'
-$apkCheck = Join-Path $root 'tools\check_apk.py'
-$releaseTool = Join-Path $root 'tools\release_artifacts.py'
-$releaseTests = Join-Path $root 'tools\test_release_artifacts.py'
-$smokeScript = Join-Path $root 'tools\android_smoke.py'
+$tests = Join-Path $root 'tools/run-java-tests.ps1'
+$patchTest = Join-Path $root 'tools/test_web_patch.py'
+$e2e = Join-Path $root 'tools/e2e_web_test.py'
+$apkCheck = Join-Path $root 'tools/check_apk.py'
+$releaseTool = Join-Path $root 'tools/release_artifacts.py'
+$releaseTests = Join-Path $root 'tools/test_release_artifacts.py'
+$lintScript = Join-Path $root 'tools/android_lint.py'
+$lintTests = Join-Path $root 'tools/test_android_lint.py'
+$isWindowsHost = ($env:OS -eq 'Windows_NT') -or ($IsWindows -eq $true)
+$psHost = if ($isWindowsHost) {
+    if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell.exe' }
+} else { 'pwsh' }
+$psArgs = @('-NoProfile')
+if ($isWindowsHost) { $psArgs += @('-ExecutionPolicy', 'Bypass') }
+$py = if ($isWindowsHost) { 'python' } else { 'python3' }
+$smokeScript = Join-Path $root 'tools/android_smoke.py'
 
 function Fail([string]$message) {
     Write-Host ''
@@ -67,9 +77,9 @@ if (-not $VersionName -or $VersionCode -le 0) {
         else { Fail 'cannot read the default VersionCode from build-apk.ps1 (pass -VersionCode)' }
     }
 }
-if (-not $ModelsDir) { $ModelsDir = Join-Path (Split-Path -Parent $root) 'tinyasr\models' }
+if (-not $ModelsDir) { $ModelsDir = Join-Path (Split-Path -Parent $root) 'tinyasr/models' }
 if (-not $UpstreamDir) { $UpstreamDir = Join-Path (Split-Path -Parent $root) 'tinyasr' }
-$apkOut = Join-Path $root ("dist\TinyASR-Android-{0}.apk" -f $VersionName)
+$apkOut = Join-Path $root ("dist/TinyASR-Android-{0}.apk" -f $VersionName)
 Write-Host ("[CI] project={0}" -f $root)
 Write-Host ("[CI] version={0} ({1})  models={2}" -f $VersionName, $VersionCode, $ModelsDir)
 Write-Host ("[CI] upstream source={0}" -f $UpstreamDir)
@@ -82,13 +92,13 @@ if ($SkipPatchTest) {
     Write-Host '[CI 1/6] web patch contract: skipped'
 } else {
     Write-Host '[CI 1/6] web patch contract (tools/test_web_patch.py)...'
-    & python $patchTest --root $root
+    & $py $patchTest --root $root
     if ($LASTEXITCODE -ne 0) { Fail 'web patch contract tests failed' }
 }
 
 # ---------------------------------------------------------------- 2) JVM tests
 Write-Host '[CI 2/6] JVM tests + manifest check (tools/run-java-tests.ps1)...'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tests -ProjectRoot $root
+& $psHost @psArgs -File $tests -ProjectRoot $root
 if ($LASTEXITCODE -ne 0) { Fail 'run-java-tests.ps1 failed' }
 
 # ---------------------------------------------------------------- 3) E2E
@@ -100,7 +110,7 @@ if (-not $SkipE2e) {
         -not (Test-Path (Join-Path $ModelsDir 'tinypar.tpar.gz'))) {
         Fail ("E2E model files missing under {0} (need en-ru-uk.tzf.gz, silero_vad.onnx.gz, tinylid.bin.gz, tinypar.tpar.gz). Pass -ModelsDir or -SkipE2e." -f $ModelsDir)
     }
-    & python $e2e --models $ModelsDir
+    & $py $e2e --models $ModelsDir
     if ($LASTEXITCODE -ne 0) { Fail 'e2e_web_test.py failed' }
     $e2eState = 'ok'
 } else {
@@ -115,20 +125,20 @@ if ($SkipBuild) {
         Fail 'TINYASR_KS_PATH / TINYASR_KS_PASS are not set; cannot build the signed APK'
     }
     Write-Host '[CI 4/6] APK build (build-apk.ps1)...'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $buildScript -VersionName $VersionName -VersionCode $VersionCode -Sdk $Sdk
+    & $psHost @psArgs -File $buildScript -VersionName $VersionName -VersionCode $VersionCode -Sdk $Sdk
     if ($LASTEXITCODE -ne 0) { Fail 'build-apk.ps1 failed' }
     if ($CheckRepro) {
-        $stageNames = @('build\app-unsigned.apk', 'build\app-with-dex.apk', 'build\app-aligned.apk',
-            'build\dex\classes.dex', ("dist\TinyASR-Android-{0}.apk" -f $VersionName))
+        $stageNames = @('build/app-unsigned.apk', 'build/app-with-dex.apk', 'build/app-aligned.apk',
+            'build/dex/classes.dex', ("dist/TinyASR-Android-{0}.apk" -f $VersionName))
         $first = @{}
         foreach ($s in $stageNames) {
             $p = Join-Path $root $s
             if (-not (Test-Path $p)) { Fail ("repro check: missing stage artifact {0}" -f $s) }
             $first[$s] = (Get-FileHash $p -Algorithm SHA256).Hash.ToLower()
         }
-        Write-Host ('[CI 4/6] reproducibility: first build sha256={0}' -f $first[("dist\TinyASR-Android-{0}.apk" -f $VersionName)])
+        Write-Host ('[CI 4/6] reproducibility: first build sha256={0}' -f $first[("dist/TinyASR-Android-{0}.apk" -f $VersionName)])
         Write-Host '[CI 4/6] reproducibility: building a second time...'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $buildScript -VersionName $VersionName -VersionCode $VersionCode -Sdk $Sdk
+        & $psHost @psArgs -File $buildScript -VersionName $VersionName -VersionCode $VersionCode -Sdk $Sdk
         if ($LASTEXITCODE -ne 0) { Fail 'second build-apk.ps1 failed' }
         $diff = @()
         foreach ($s in $stageNames) {
@@ -148,17 +158,29 @@ if ($SkipApkCheck) {
 } else {
     if (-not (Test-Path $apkOut)) { Fail ("APK not found for verification: " + $apkOut) }
     Write-Host '[CI 5/6] APK verification (tools/check_apk.py)...'
-    & python $apkCheck --apk $apkOut --root $root --sdk $Sdk --version-name $VersionName --version-code $VersionCode
+    & $py $apkCheck --apk $apkOut --root $root --sdk $Sdk --version-name $VersionName --version-code $VersionCode
     if ($LASTEXITCODE -ne 0) { Fail 'check_apk.py failed' }
     $fi = Get-Item $apkOut
     $fh = (Get-FileHash $apkOut -Algorithm SHA256).Hash.ToLower()
     Write-Host ''
 }
 
+# ---------------------------------------------------------------- optional Android lint
+if ($WithLint) {
+    Write-Host '[CI lint] Android Lint wrapper self-tests (tools/test_android_lint.py)...'
+    & $py $lintTests --root $root
+    if ($LASTEXITCODE -ne 0) { Fail 'test_android_lint.py failed' }
+    Write-Host '[CI lint] Android Lint (tools/android_lint.py)...'
+    & $py $lintScript --root $root --sdk $Sdk --report-dir (Join-Path $root 'build/lint')
+    if ($LASTEXITCODE -ne 0) { Fail 'android_lint.py failed' }
+} else {
+    Write-Host '[CI lint] skipped (pass -WithLint to enable)'
+}
+
 # ---------------------------------------------------------------- optional emulator smoke
 if ($SmokeAvd) {
     Write-Host ('[CI smoke] Android emulator smoke on AVD {0} (tools/android_smoke.py)...' -f $SmokeAvd)
-    & python $smokeScript --apk $apkOut --avd $SmokeAvd --sdk $Sdk
+    & $py $smokeScript --apk $apkOut --avd $SmokeAvd --sdk $Sdk
     if ($LASTEXITCODE -ne 0) { Fail 'android_smoke.py failed' }
 } else {
     Write-Host '[CI smoke] skipped (pass -SmokeAvd <avd-name> to enable)'
@@ -169,9 +191,9 @@ if ($SkipReleaseArtifacts) {
     Write-Host '[CI 6/6] release artifacts: skipped (-SkipReleaseArtifacts)'
 } else {
     Write-Host '[CI 6/6] release artifacts: SPDX headers + source package + release manifest...'
-    & python $releaseTests
+    & $py $releaseTests
     if ($LASTEXITCODE -ne 0) { Fail 'test_release_artifacts.py failed' }
-    & python $releaseTool --root $root --upstream $UpstreamDir --version-name $VersionName --version-code $VersionCode
+    & $py $releaseTool --root $root --upstream $UpstreamDir --version-name $VersionName --version-code $VersionCode
     if ($LASTEXITCODE -ne 0) { Fail 'release_artifacts.py failed' }
     $releaseState = 'ok'
 }

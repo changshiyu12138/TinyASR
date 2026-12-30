@@ -1,0 +1,183 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            e2e: true
+            chrome_path: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          - os: ubuntu-latest
+            e2e: false
+            chrome_path: /usr/bin/google-chrome
+
+    env:
+      CHROME_PATH: ${{ matrix.chrome_path }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35 platform and build-tools
+        shell: pwsh
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Install Python E2E driver
+        shell: pwsh
+        if: matrix.e2e
+        run: python -m pip install playwright
+
+      - name: Restore verified model fixtures
+        uses: actions/cache@v4
+        with:
+          path: ~/tinyasr-models
+          key: tinyasr-models-${{ hashFiles('app/src/main/assets/model-manifest.json') }}
+
+      - name: Fetch and verify official model fixtures
+        shell: pwsh
+        run: |
+          $dest = Join-Path $HOME 'tinyasr-models'
+          python tools/fetch_ci_models.py --dest $dest --retries 4 `
+            --mirror https://huggingface.co --mirror https://hf-mirror.com
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "TINYASR_MODELS_DIR=$dest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Run CI helper unit tests
+        shell: pwsh
+        run: |
+          python tools/test_android_lint.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test_fetch_ci_models.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test_release_artifacts.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Host gate (patch contract, JVM tests, Android Lint)
+        shell: pwsh
+        run: |
+          $ciArgs = @(
+            '-NoProfile', '-File', 'tools/ci.ps1',
+            '-SkipBuild', '-SkipApkCheck', '-SkipReleaseArtifacts',
+            '-WithLint', '-ModelsDir', $env:TINYASR_MODELS_DIR
+          )
+          $runE2e = ('${{ matrix.e2e }}' -eq 'true')
+          if ($runE2e) {
+            $voices = @()
+            try {
+              Add-Type -AssemblyName System.Speech
+              $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+              $voices = @($synth.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name })
+              $synth.Dispose()
+            } catch {
+              $voices = @()
+            }
+            $hasVoices = ($voices -contains 'Microsoft Zira Desktop') -and ($voices -contains 'Microsoft Huihui Desktop')
+            if (-not $hasVoices) {
+              Write-Host '::notice title=Host E2E skipped::Required SAPI voices (Zira + Huihui) are not installed on this runner.'
+              $runE2e = $false
+            }
+          }
+          if (-not $runE2e) { $ciArgs += '-SkipE2e' }
+          & pwsh @ciArgs
+          exit $LASTEXITCODE
+
+      - name: Upload Android Lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-${{ matrix.os }}
+          path: build/lint
+          if-no-files-found: ignore
+          retention-days: 14
+
+  apk-smoke:
+    name: Ephemeral signed APK smoke (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35 platform and build-tools
+        shell: pwsh
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Build and verify with an ephemeral test key
+        shell: pwsh
+        run: |
+          $ks = Join-Path $env:RUNNER_TEMP 'ci-test.keystore'
+          $pass = 'ci-test-only-not-a-release-key'
+          & keytool -genkeypair -keystore $ks -alias tinyasr -keyalg RSA -keysize 2048 `
+            -validity 2 -storepass $pass -keypass $pass -dname 'CN=TinyASR CI Test'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $env:TINYASR_KS_PATH = $ks
+          $env:TINYASR_KS_PASS = $pass
+          $env:TINYASR_KEY_ALIAS = 'tinyasr'
+          & pwsh -NoProfile -File build-apk.ps1 -Sdk $env:ANDROID_HOME
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $listing = (& keytool -list -v -keystore $ks -storepass $pass) -join "`n"
+          if ($listing -notmatch 'SHA256:\s*([0-9A-F:]+)') { throw 'Cannot read the test certificate SHA-256' }
+          $fingerprint = $Matches[1].Replace(':', '').ToLowerInvariant()
+
+          $buildScript = Get-Content -Raw 'build-apk.ps1'
+          if ($buildScript -notmatch "\[string\]\`$VersionName\s*=\s*'([^']+)'") { throw 'Cannot read VersionName' }
+          $versionName = $Matches[1]
+          if ($buildScript -notmatch "\[int\]\`$VersionCode\s*=\s*(\d+)") { throw 'Cannot read VersionCode' }
+          $versionCode = [int]$Matches[1]
+          $apk = Join-Path (Join-Path $PWD 'dist') ("TinyASR-Android-{0}.apk" -f $versionName)
+          python tools/check_apk.py --apk $apk --root $PWD --sdk $env:ANDROID_HOME `
+            --version-name $versionName --version-code $versionCode --cert-sha256 $fingerprint
+          exit $LASTEXITCODE

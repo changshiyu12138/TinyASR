@@ -45,6 +45,8 @@ Under GNU GPL v3 §5(a), this file records the modifications this application ma
 25. **v1.6.9 offline model import, WebView startup preflight, and smoke (upstream pages/WASM/model manifest/permissions unchanged)**: added the local read-only probe `app/src/main/assets/web/capability.html` (the upstream `index.html`/`index_en.html` are not modified; both page byte streams equal v1.6.8), pure-Java `OfflineImportPolicy`/`WebViewCapabilityPolicy`, Android `OfflineModelImporter` and `tools/android_smoke.py`. `MainActivity` runs the capability probe before loading the main page and offers offline model import under "Downloads & cache"; `WebAssetServer` adds import exclusion, cached-validity and manifest/marker entry points, and cleans `.importing` temporaries; `AndroidManifest.xml` only adds `<queries>` to discover document pickers. `UiText` has 579 entries; the model manifest, WASM and the 7 permissions are unchanged.
 
 
+26. **v1.7.0 engineering hardening (upstream pages/WASM/model manifest/permissions unchanged)**: no `tinyasr/` upstream file, generated `index.html`/`index_en.html`, WASM binary or model manifest is modified. Added `.github/workflows/ci.yml`, `tools/android_lint.py`, `tools/fetch_ci_models.py` and their Python unit tests, and made the build/gate scripts portable across platforms. Application Java behavior is unchanged.
+
 ## License of code added by this application
 
 New native shell and tool code added by this application (`app/src/main/java/com/tinyasr/mobile/*.java`, `tools/*.py`, `build-apk.ps1`) is also released under **GPL-3.0-or-later**, to remain consistent with upstream tinyasr and the derived Web pages. See `LICENSE` (the same GPL-3.0 text as upstream) and `tinyasr-LICENSE.txt` for the full license.

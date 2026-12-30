@@ -79,6 +79,7 @@ def make_project(base):
     write(os.path.join(root, "tools", "patches", "a.patch"), "patch-a\n")
     write(os.path.join(root, "tools", "patches", "b.patch"), "patch-b\n")
     write(os.path.join(root, "docs", "DEVELOPMENT.md"), "# dev\n")
+    write(os.path.join(root, ".github", "workflows", "ci.yml"), "name: CI\n")
 
     assets = os.path.join(root, "app", "src", "main", "assets")
     write(os.path.join(assets, "web", "tinyasr.wasm"), b"wasm-plain")
@@ -164,6 +165,7 @@ def test_source_package(base):
         prefix + "/tinyasr-android/build-apk.ps1",
         prefix + "/tinyasr-android/tools/ci.ps1",
         prefix + "/tinyasr-android/tools/release_artifacts.py",
+        prefix + "/tinyasr-android/.github/workflows/ci.yml",
         prefix + "/tinyasr-android/app/src/main/assets/web/tinyasr.wasm",
         prefix + "/tinyasr/Cargo.toml",
         prefix + "/tinyasr/src/lib.rs",

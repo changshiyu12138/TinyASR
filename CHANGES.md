@@ -45,6 +45,8 @@
 25. **v1.6.9 离线模型导入、WebView 启动预检与冒烟（上游页面/WASM/模型清单/权限未改）**：新增本地只读探针 `app/src/main/assets/web/capability.html`（不修改上游 `index.html`/`index_en.html`，中英文页面字节与 v1.6.8 相同）；新增纯 Java `OfflineImportPolicy`/`WebViewCapabilityPolicy`、Android 侧 `OfflineModelImporter` 与 `tools/android_smoke.py`。`MainActivity` 先探测 WebView 能力再加载主页面，并在“下载与缓存”提供离线模型导入；`WebAssetServer` 增加导入互斥、缓存有效性与清单/验证标记入口，并清理 `.importing` 临时文件；`AndroidManifest.xml` 仅增加 `<queries>` 以发现系统文件选择器。`UiText` 579 条；模型清单、WASM 与 7 项权限未改。
 
 
+26. **v1.7.0 工程加固（上游页面/WASM/模型清单/权限未改）**：未修改 `tinyasr/` 上游文件、生成的 `index.html`/`index_en.html`、WASM 与模型清单。新增 `.github/workflows/ci.yml`、`tools/android_lint.py`、`tools/fetch_ci_models.py` 及对应 Python 单元测试，并将构建/门禁脚本改为跨平台调用；应用 Java 行为无变化。
+
 ## 本应用新增代码的许可
 
 本应用新增的原生壳与工具代码（`app/src/main/java/com/tinyasr/mobile/*.java`、`tools/*.py`、`build-apk.ps1`）同样以 **GPL-3.0-or-later** 发布，以与上游 tinyasr 及衍生 Web 页面保持一致。完整许可证见 `LICENSE`（与上游 GPL-3.0 文本相同）及 `tinyasr-LICENSE.txt`。

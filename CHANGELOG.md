@@ -1,6 +1,20 @@
 # 版本更新日志 / 版本更新信息
 
-当前版本：**1.6.9**（versionCode 22）
+当前版本：**1.7.0**（versionCode 23）
+
+## 1.7.0 — 2026-12-30｜工程加固：托管 CI、跨平台构建与 Android Lint
+
+**工程与自动化**
+- **GitHub Actions 托管 CI（E-01/E-03）**：新增 `.github/workflows/ci.yml`，包含 `host` 与 `apk-smoke` 两个作业。`host` 在 Windows 与 Ubuntu 上安装 JDK 17、Python 3.12、Node.js 22、Android SDK 35 与 build-tools 35.0.0，按模型清单的固定 revision、大小与 SHA-256 下载 4 个 E2E 模型夹具，运行 CI 辅助工具单测与 `tools/ci.ps1 -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint`。Windows 仅在 Zira 与 Huihui 两个 SAPI 语音均可用时运行主机 E2E，否则与 Linux 一样显式跳过并写入 notice。`apk-smoke` 在 Ubuntu 用临时测试密钥构建 APK，并用 `check_apk.py --cert-sha256` 做静态校验；临时密钥不是发布密钥，产物不上传。工作流仅申请只读权限，不需要仓库 Secret。
+- **跨平台构建与门禁**：`build-apk.ps1`、`tools/ci.ps1`、`tools/run-java-tests.ps1` 按平台选择工具后缀、路径、Python 启动器（Windows `python` / 其他 `python3`）与 PowerShell 主机（Windows PowerShell 5.1 或 pwsh；非 Windows 使用 `pwsh` 且不传 `-ExecutionPolicy`）；`tools/check_apk.py` 与 `tools/e2e_web_test.py` 也按平台发现 SDK 工具与 Chrome。Linux 上用 WSL Ubuntu 22.04（PowerShell 7.7.1、JDK 17、Python 3.10、Node 20、Linux Android SDK 35）实测主机门禁通过，并用临时密钥成功构建、签名 APK；macOS 未实测。
+- **Android Lint（无 Gradle）**：新增 `tools/android_lint.py`：把 manifest 复制到临时项目并注入 `minSdkVersion=26`/`targetSdkVersion=35`（真实构建由 aapt2 link 参数提供），调用 SDK 的独立 `lint` 分析 Java 源码、资源与平台 jar。解析 XML 报告，Error/Fatal 阻断、Warning 仅报告，输出 `build/lint/lint-results.txt` 与 `.xml`。实测 **0 error / 41 warning**（ObsoleteSdkInt 16、SetTextI18n 11、ApplySharedPref 2、MissingVersion 2、UnusedResources 2、MonochromeLauncherIcon 2、PrivateApi 1、UnusedAttribute 1、AppBundleLocaleChanges 1、SetJavaScriptEnabled 1、DataExtractionRules 1、Overdraw 1）。`tools/ci.ps1` 新增 `-WithLint`（默认关闭；开启时先运行 35 项包装器单测，再运行 lint）。本版未接入专用 SAST 扫描器。
+- **模型夹具下载器**：新增 `tools/fetch_ci_models.py`，按内置清单的固定 revision、大小与 SHA-256 下载 E2E 所需 4 个模型；先写 `.part`，校验通过后原子替换，已有有效文件跳过，镜像失败时切换镜像并重试；`--check-only` 只校验。新增 17 项清单、校验与本地 HTTP 单测。模型不进入 APK 或源码包。
+- **发布与源码包**：版本升至 **1.7.0 / versionCode 23**。源码包纳入 `.github/workflows/ci.yml`，并说明跨平台工具与 `-WithLint`；发布工具单测 51→**52 项**，SPDX 自有源码文件 58→**62 个**。应用 Java 行为、页面、WASM、模型清单与权限均未改；APK 仅因版本号及随包 `CHANGELOG`/`CHANGES` 文档同步而重新构建。`UiText` 仍为 579 条，JVM 仍为 271 项。
+
+**验证与限制**
+- Windows 本地主机门禁（`-SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint`）通过：页面契约、JVM **271 项**、Chrome E2E（含 4 个虚拟麦克风实时用例）、Android Lint（0 error / 41 warning）与 35 项包装器单测；模型夹具下载器的 17 项单测与发布工具 52 项单测通过。最终发布门禁（可复现构建、APK 校验、模拟器冒烟、源码包/发布清单）结果与最终哈希见 `TEST-REPORT.md` §v1.7.0。
+- Linux WSL 实测：`ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint` 通过（页面契约、JVM 271 项、Lint、35 项包装器单测）；拷贝工程后用临时密钥运行 `build-apk.ps1` 成功生成并签名 APK。macOS 未验证；Linux 主机 E2E 未运行（无 SAPI 语音夹具，需外部 `--en-wav/--zh-wav`）。
+- 工作流 YAML 已在本地解析校验；本次改动未推送到 GitHub，Actions 托管运行记录需首次 push 后产生。真机 64 项清单仍待实体设备执行；本版无应用行为改动，未新增真机验证项。
 
 ## 1.6.9 — 2026-12-30｜离线模型导入、WebView 启动预检与模拟器冒烟
 

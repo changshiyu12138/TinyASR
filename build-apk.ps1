@@ -25,8 +25,8 @@
 #>
 param(
     [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'D:\tools\android-sdk' }),
-[string]$VersionName = '1.6.9',
-[int]$VersionCode = 22,
+[string]$VersionName = '1.7.0',
+[int]$VersionCode = 23,
     [string]$KsPath = $env:TINYASR_KS_PATH,
     [string]$KsPass = $env:TINYASR_KS_PASS,
     [string]$KeyAlias = $(if ($env:TINYASR_KEY_ALIAS) { $env:TINYASR_KEY_ALIAS } else { 'tinyasr' })
@@ -35,15 +35,20 @@ param(
 # would turn those into terminating errors under 'Stop'. Keep Continue and check $LASTEXITCODE after every call.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$src = Join-Path $root 'app\src\main'
+$src = Join-Path $root 'app/src/main'
 $build = Join-Path $root 'build'
 $dist = Join-Path $root 'dist'
-$bt = Join-Path $Sdk 'build-tools\35.0.0'
-$platformJar = Join-Path $Sdk 'platforms\android-35\android.jar'
-$aapt2 = Join-Path $bt 'aapt2.exe'
-$zipalign = Join-Path $bt 'zipalign.exe'
-$apksigner = Join-Path $bt 'apksigner.bat'
-$d8 = Join-Path $bt 'd8.bat'
+$bt = Join-Path $Sdk 'build-tools/35.0.0'
+$platformJar = Join-Path $Sdk 'platforms/android-35/android.jar'
+$isWindowsHost = ($env:OS -eq 'Windows_NT') -or ($IsWindows -eq $true)
+$exeSuffix = if ($isWindowsHost) { '.exe' } else { '' }
+$batSuffix = if ($isWindowsHost) { '.bat' } else { '' }
+$aapt2 = Join-Path $bt ('aapt2' + $exeSuffix)
+$zipalign = Join-Path $bt ('zipalign' + $exeSuffix)
+$apksigner = Join-Path $bt ('apksigner' + $batSuffix)
+$d8 = Join-Path $bt ('d8' + $batSuffix)
+# Python launcher differs between Windows (python) and Linux/macOS (python3).
+$py = if ($isWindowsHost) { 'python' } else { 'python3' }
 
 foreach ($p in @($platformJar, $aapt2, $zipalign, $apksigner, $d8)) {
     if (-not (Test-Path $p)) { throw "Missing Android build tool: $p (install platforms;android-35 and build-tools;35.0.0)" }
@@ -52,11 +57,11 @@ if ([string]::IsNullOrWhiteSpace($KsPath) -or [string]::IsNullOrWhiteSpace($KsPa
     throw 'Signing key not configured. Set TINYASR_KS_PATH and TINYASR_KS_PASS (or pass -KsPath/-KsPass). Keystores/passwords must NOT be stored in this repository.'
 }
 if (-not (Test-Path $KsPath)) { throw "Keystore not found: $KsPath" }
-if (-not (Test-Path (Join-Path $src 'assets\model-manifest.json'))) { throw 'Missing app/src/main/assets/model-manifest.json (run tools/build_model_manifest.py)' }
+if (-not (Test-Path (Join-Path $src 'assets/model-manifest.json'))) { throw 'Missing app/src/main/assets/model-manifest.json (run tools/build_model_manifest.py)' }
 
 if (Test-Path $build) { Remove-Item -Recurse -Force $build }
 New-Item -ItemType Directory -Force -Path $build, (Join-Path $build 'res'), (Join-Path $build 'gen'),
-    (Join-Path $build 'classes'), (Join-Path $build 'dex'), $dist, (Join-Path $src 'assets\licenses') | Out-Null
+    (Join-Path $build 'classes'), (Join-Path $build 'dex'), $dist, (Join-Path $src 'assets/licenses') | Out-Null
 
 # Keep the packaged license/notice/privacy/changelog documents in sync with the project root.
 $licenseAssets = @{
@@ -72,7 +77,7 @@ $licenseAssets = @{
 foreach ($srcName in $licenseAssets.Keys) {
     $srcPath = Join-Path $root $srcName
     if (-not (Test-Path $srcPath)) { throw "Missing required document: $srcPath" }
-    Copy-Item -Force $srcPath (Join-Path $src ("assets\licenses\{0}" -f $licenseAssets[$srcName]))
+    Copy-Item -Force $srcPath (Join-Path $src ("assets/licenses/{0}" -f $licenseAssets[$srcName]))
 }
 
 $apkOut = Join-Path $dist ("TinyASR-Android-{0}.apk" -f $VersionName)
@@ -108,7 +113,7 @@ if ($LASTEXITCODE -ne 0) { throw 'jar failed' }
 if ($LASTEXITCODE -ne 0) { throw 'd8 failed' }
 
 Write-Host '[5/7] add classes.dex + zipalign...'
-python (Join-Path $root 'tools\package_apk.py') (Join-Path $build 'app-unsigned.apk') (Join-Path $build 'dex\classes.dex') (Join-Path $build 'app-with-dex.apk')
+& $py (Join-Path $root 'tools/package_apk.py') (Join-Path $build 'app-unsigned.apk') (Join-Path $build 'dex/classes.dex') (Join-Path $build 'app-with-dex.apk')
 if ($LASTEXITCODE -ne 0) { throw 'package_apk.py failed' }
 & $zipalign -f -p 4 (Join-Path $build 'app-with-dex.apk') (Join-Path $build 'app-aligned.apk')
 if ($LASTEXITCODE -ne 0) { throw 'zipalign failed' }

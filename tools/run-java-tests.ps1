@@ -18,10 +18,12 @@ param(
     [string]$ProjectRoot = (Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent)
 )
 $ErrorActionPreference = 'Continue'
-$root = $ProjectRoot
-$src = Join-Path $root 'app\src\main\java\com\tinyasr\mobile'
-$testSrc = Join-Path $root 'tools\java-tests'
-$out = Join-Path $root 'build\java-tests'
+$root = (Resolve-Path $ProjectRoot).Path
+$isWindowsHost = ($env:OS -eq 'Windows_NT') -or ($IsWindows -eq $true)
+$py = if ($isWindowsHost) { 'python' } else { 'python3' }
+$src = Join-Path $root 'app/src/main/java/com/tinyasr/mobile'
+$testSrc = Join-Path $root 'tools/java-tests'
+$out = Join-Path $root 'build/java-tests'
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -39,16 +41,16 @@ $files = @(
     (Join-Path $src 'LogFilter.java'),
     (Join-Path $src 'OfflineImportPolicy.java'),
     (Join-Path $src 'WebViewCapabilityPolicy.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\PcmResamplerBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\ResumePlannerBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\QuotaPlannerBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\RecordingNamingBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\SubtitleBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\UiTextBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\DiagnosticPackBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\LogFilterBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\OfflineImportPolicyBridge.java'),
-    (Join-Path $testSrc 'com\tinyasr\mobile\WebViewCapabilityBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/PcmResamplerBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/ResumePlannerBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/QuotaPlannerBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/RecordingNamingBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/SubtitleBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/UiTextBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/DiagnosticPackBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/LogFilterBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/OfflineImportPolicyBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/WebViewCapabilityBridge.java'),
     (Join-Path $testSrc 'PcmResamplerTest.java'),
     (Join-Path $testSrc 'ResumePlannerTest.java'),
     (Join-Path $testSrc 'QuotaPlannerTest.java'),
@@ -87,7 +89,7 @@ $webViewCapabilityExit = $LASTEXITCODE
 $unitExit = if ($resamplerExit -eq 0 -and $plannerExit -eq 0 -and $quotaExit -eq 0 -and $recordingExit -eq 0 -and $subtitleExit -eq 0 -and $diagnosticPackExit -eq 0 -and $logFilterExit -eq 0 -and $uiTextExit -eq 0 -and $offlineImportExit -eq 0 -and $webViewCapabilityExit -eq 0) { 0 } else { 1 }
 
 Write-Host '[3/3] model manifest consistency (python)...'
-python (Join-Path $root 'tools\check_manifest.py')
+& $py (Join-Path $root 'tools/check_manifest.py')
 $manifestExit = $LASTEXITCODE
 
 Write-Host ''

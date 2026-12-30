@@ -1,4 +1,78 @@
-# TinyASR Android 构建与验证记录（当前 v1.6.9）
+# TinyASR Android 构建与验证记录（当前 v1.7.0）
+
+## v1.7.0 验证摘要（2026-12-30｜托管 CI、跨平台构建与 Android Lint）
+
+最终 APK：`1,059,615` 字节，SHA-256 `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（versionCode 23，versionName 1.7.0，证书指纹同 1.1.x，可覆盖升级并保留数据）。权限保持 **7 项**；APK **37 条目**；Java **23 类 / 10,367 行**；两个 WASM、中英文页面、模型清单与 v1.6.9 相同；`UiText` 映射 579 条（571 中文文案 + 8 标点）不变。本版未改应用 Java 行为，APK 仅因版本号与随包 `CHANGELOG`/`CHANGES` 文档同步而重新构建（较 v1.6.9 的 1,055,519 字节增加 4,096 字节）。`dist/TinyASR-Android-1.6.9.apk` 归档到 `dist/old/`；v1.7.0 源码包/发布清单的大小与 SHA-256 只记录在发布清单中，避免自引用。
+
+### A. 自动化测试与发布门禁
+
+命令：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ci.ps1 -CheckRepro -SmokeAvd tinyasr_test -WithLint`（环境变量提供签名密钥）→ **退出码 0**，关键输出（路径分隔符与运行耗时随环境略有差异）：
+
+```text
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+PcmResamplerTest: passed=9 failed=0
+ResumePlannerTest: passed=23 failed=0
+QuotaPlannerTest: passed=8 failed=0
+RecordingNamingTest: passed=30 failed=0
+SubtitleTest: passed=40 failed=0
+DiagnosticPackTest: passed=50 failed=0
+LogFilterTest: passed=31 failed=0
+OfflineImportPolicyTest: passed=36 failed=0
+WebViewCapabilityPolicyTest: passed=11 failed=0
+UiTextTest: passed=33 failed=0
+MANIFEST_CHECK_OK
+JAVA_TESTS_OK
+E2E_OK
+REPRODUCIBLE_OK
+APK_CHECK_OK apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.7.0.apk size=1059615 sha256=b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942 entries=37
+ANDROID_LINT_TESTS_OK passed=35 failed=0
+LINT_OK errors=0 warnings=41 issues=41
+SMOKE_OK package=com.tinyasr.mobile serial=emulator-5554 ui_actions=4
+RELEASE_ARTIFACT_TESTS_OK passed=52
+SPDX_OK files=62 license=GPL-3.0-or-later
+SOURCE_PACKAGE_OK file=dist/TinyASR-Android-1.7.0-source.zip ... entries=171
+RELEASE_MANIFEST_OK file=dist/TinyASR-Android-1.7.0-release.json ...
+  build/app-unsigned.apk: identical
+  build/app-with-dex.apk: identical
+  build/app-aligned.apk: identical
+  build/dex/classes.dex: identical
+  dist/TinyASR-Android-1.7.0.apk: identical
+CI_OK version=1.7.0 (23) apk=D:\codes\tinyasr-android\dist\TinyASR-Android-1.7.0.apk size=1059615 sha256=b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942 e2e=ok repro=identical release=ok
+```
+
+- **发布门禁共 6 步**（1 页面契约、2 JVM+清单、3 Chrome E2E、4 签名构建/可选二次复现、5 APK 校验、6 发布产物）+ 可选 `-WithLint`（位于 APK 校验后，先跑 35 项包装器单测再跑 Android Lint）+ 可选 `-SmokeAvd` 模拟器冒烟；均不改变 `CI_OK` 字段。
+- **JVM：271 项**：重采样 9 / 续传 23 / 配额 8 / 命名 30 / 字幕 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 31 / `UiTextTest` 33 / `OfflineImportPolicyTest` 36 / `WebViewCapabilityPolicyTest` 11；`MANIFEST_CHECK_OK`（41 文件，revision `fd84d0d9…f056`）。本版未改 Java。
+- **页面/i18n 契约**：中文页 108,508 字节 / `d244edd6…`（62 必需 + 11 禁止），英文页 108,188 字节 / `f8630f88…`（23 必需、无 CJK），页面与 97 条 web 替换未改；原生映射 579 条（571 中文 + 8 标点）。
+- **Android Lint**：`ANDROID_LINT_TESTS_OK passed=35 failed=0`，随后 `LINT_OK errors=0 warnings=41 issues=41`。41 条 warning 的分布：ObsoleteSdkInt 16、SetTextI18n 11、ApplySharedPref 2、MissingVersion 2、UnusedResources 2、MonochromeLauncherIcon 2、PrivateApi 1、UnusedAttribute 1、AppBundleLocaleChanges 1、SetJavaScriptEnabled 1、DataExtractionRules 1、Overdraw 1。报告位于 `build/lint/lint-results.txt` 与 `.xml`（构建产物，不入库）；Error/Fatal 才阻断，警告保留待评估。未接入专用 SAST。
+- **SPDX 与发布工具**：**62 个**自有 `.java`/`.py`/`.ps1` 文件全部通过（v1.6.9 的 58 个 + 4 个新 Python 工具/测试）；发布工具单测 **52 项**通过（51→52，新增源码包包含 `.github/workflows/ci.yml` 的检查）。
+- **源码包**：**171 条目**（Android 工程 + 上游源码快照 + `SOURCE-README.md` + `SOURCE-MANIFEST.sha256`，包含 `.github/workflows/ci.yml` 与 4 个新 Python 文件）；两次内部生成字节一致；固定时间戳/排序/权限；`SOURCE-MANIFEST.sha256` 校验全部其他条目；发布清单写入后重新读取校验通过。源码包及发布清单的最终哈希只记录在 `dist/TinyASR-Android-1.7.0-release.json`。
+- **APK**：37 条目、7 项权限、23 个 Java 类、v2+v3 签名；`APK_CHECK_OK`；两次构建 5 个阶段全部 identical（`REPRODUCIBLE_OK`）。相对 v1.6.9 仅版本元数据与随包 CHANGELOG/CHANGES 变化；页面、WASM、模型清单、权限与 Java 行为未变。
+- **CI 辅助工具与模型夹具**：`test_android_lint.py` 35 项、`test_fetch_ci_models.py` 17 项（在 Windows 独立运行；GitHub Actions 的 host 作业也会运行），`test_release_artifacts.py` 52 项。模型下载器另用真实 `hf-mirror.com` 成功下载并校验全部 4 个夹具：`en-ru-uk.tzf.gz` 33,400,935 字节、`silero_vad.onnx.gz` 1,936,861 字节、`tinylid.bin.gz` 3,877,996 字节、`tinypar.tpar.gz` 714,826 字节（SHA-256 均与清单一致，`--check-only` 通过）。首次全量下载时镜像曾对两个大文件返回 502/429，经退避重试后补齐；下载器默认每镜像 3 次、支持 `Retry-After` 与 3 的幂次退避，GitHub Actions 使用每镜像 4 次并优先 `huggingface.co`、回退 `hf-mirror.com`。4 个模型夹具在托管工作流中由同一脚本获取（本次未在 GitHub 运行该工作流）。
+
+### B. 跨平台与托管 CI 验证
+
+- **Windows 主机门禁（PowerShell 5.1 调用）**：`tools\ci.ps1 -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint` 退出码 0：`PATCH_TEST_OK`、`JAVA_TESTS_OK`（271）、`E2E_OK`、`ANDROID_LINT_TESTS_OK passed=35`、`LINT_OK errors=0 warnings=41`、`CI_OK version=1.7.0 (23) e2e=ok ...`。最终发布门禁见 §A。
+- **WSL Ubuntu 22.04（PowerShell 7.7.1、JDK 17、Python 3.10、Node 20、Linux Android SDK 35）**：
+  - 主机门禁：`pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint -Sdk /opt/android-sdk -ModelsDir /mnt/d/codes/tinyasr/models -UpstreamDir /mnt/d/codes/tinyasr` → 退出码 0，`PATCH_TEST_OK`、`JAVA_TESTS_OK`、`E2E skipped`、`ANDROID_LINT_TESTS_OK passed=35`、`LINT_OK errors=0 warnings=41`、`CI_OK version=1.7.0 (23) apk_check=skipped e2e=skipped repro=skipped release=skipped`。
+  - Linux 构建与 APK 校验（在 `/tmp` 的工程副本中用临时测试密钥，非发布密钥）：`build-apk.ps1` 退出码 0，APK `1,059,615` 字节；`check_apk.py --apk ... --root /tmp/tinyasr-linux-build --sdk /opt/android-sdk --version-name 1.7.0 --version-code 23 --cert-sha256 <临时证书指纹>` 退出码 0，`APK_CHECK_OK ... size=1059615 sha256=5fdc693fd65027071873ce707f5e5b2cfffaf81aea3d36632aa968ff58c3a60d entries=37`（SHA-256 因临时密钥与 Windows 发布密钥不同而不同，不代表发布产物）。
+  - 限制：Linux 未运行主机 E2E（无 SAPI 语音夹具）；未验证 Linux 两次构建可复现性或跨 OS 字节一致；macOS 未测。
+- **GitHub Actions 工作流**：`.github/workflows/ci.yml` 的 YAML 已在本地用 PyYAML 解析（`jobs: host, apk-smoke`；12 + 6 个步骤）；`host` 的 Windows/Ubuntu 步骤与 `apk-smoke` 的关键命令在本地分别验证过，但**工作流尚未在 GitHub Actions 实际运行**（本次未 push）。Actions 首次运行结果应在推送后补充到本报告；当前不能声称托管 CI 已跑通。
+
+### C. 变更摘要
+
+- **GitHub Actions**：`host` 矩阵（Windows/Ubuntu）安装 JDK 17、Python 3.12、Node 22 与 Android SDK 35/build-tools 35.0.0，按 manifest 缓存/下载 4 个模型，运行 `test_android_lint.py`、`test_fetch_ci_models.py`、`test_release_artifacts.py` 与 `ci.ps1 -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -WithLint`；Linux 始终 `-SkipE2e`，Windows 仅在 Zira+Huihui 语音可用时运行 E2E，否则写 notice 跳过；上传 `build/lint`。`apk-smoke` 在 Ubuntu 上用临时密钥执行 `build-apk.ps1`，解析临时证书指纹后运行 `check_apk.py --cert-sha256`。
+- **跨平台脚本**：`build-apk.ps1`、`tools/ci.ps1`、`tools/run-java-tests.ps1` 使用平台相关工具后缀、Python 启动器、PowerShell 主机与正斜杠路径；`check_apk.py` 按平台选择 SDK 工具；`e2e_web_test.py` 按 `CHROME_PATH`/PATH/Windows 默认路径发现 Chrome。
+- **Android Lint 包装器**：`tools/android_lint.py` 用临时 manifest 注入 minSdk 26/targetSdk 35 后在无 Gradle 工程上运行独立 `lint`，解析 XML，Error/Fatal 失败、Warning 报告；`test_android_lint.py` 35 项单测；`ci.ps1 -WithLint` 可选接入。
+- **CI 模型夹具**：`tools/fetch_ci_models.py` 固定 manifest revision/大小/SHA-256 下载 4 个 E2E 模型，`.part` 校验后原子替换，镜像回退、重试、`--check-only`；`test_fetch_ci_models.py` 17 项。
+- **文档与源码包**：README、DEVELOPMENT、TEST-REPORT、DEVICE-VALIDATION、OPTIMIZATION-PLAN、CHANGELOG/CHANGES（中英文）同步 v1.7.0；源码包纳入 `.github/workflows/ci.yml`；版本 1.7.0/23。
+
+### D. 限制
+
+- **托管运行未发生**：工作流仅本地解析与本地命令验证；GitHub Actions 上的实际 runner 结果、模型缓存命中与 Windows 语音可用性待首次 push 后确认。
+- **平台限制**：Windows 托管 E2E 依赖镜像中已安装 Zira/Huihui SAPI 语音，缺失时自动跳过；Ubuntu 始终跳过 E2E；macOS 未测。发布签名与渠道分发（GitHub Release/AAB）仍为人工/后续工作。
+- **Lint/SAST**：仅接入 Android Lint，当前 0 error / 41 warning；Warning 未修复、未建立 baseline，也未接入独立 SAST。`-WithLint` 默认关闭，需显式启用（托管工作流已启用）。
+- **可复现性**：仅验证 Windows 同机同工具链同签名密钥两次构建一致；Linux 仅一次临时密钥构建与静态校验，未比较跨 OS 字节；APK 与源码包的发布哈希以 `dist/TinyASR-Android-1.7.0-release.json` 为准。
+- **真机清单**：64 项全部仍待实体设备；本版未改应用行为，未新增真机项。v1.6.9 的离线导入、预检与模拟器实测限制继续适用（见下一节）。
 
 ## v1.6.9 验证摘要（2026-12-30｜离线模型导入、WebView 启动预检与模拟器冒烟）
 
@@ -1373,31 +1447,32 @@ E2E_OK
 
 - v1.6.3：ATD 无 TalkBack 服务与系统 Settings 应用，真实 TalkBack、通知设置跳转未在模拟器验证；无 ZIP 接收应用，分享授权读取未验证；英文完整文档（PRIVACY/CHANGELOG/CHANGES 正文）仍为中文，结构化 JSON lines 日志未实现。
 
-## 7. 最终校验和（当前 v1.6.9 交付）
+## 7. 最终校验和（当前 v1.7.0 交付）
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `dist/TinyASR-Android-1.6.9.apk` | 1,055,519 字节 | `85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd` |
-| `dist/TinyASR-Android-1.6.9-source.zip` | 165 条目（Android 工程 + 上游源码快照 + README + 清单） | 大小/SHA-256 记录在 `dist/TinyASR-Android-1.6.9-release.json`（不写入包内文档，避免自引用） |
-| `dist/TinyASR-Android-1.6.9-release.json` | 发布清单 JSON | 记录 APK、源码包、WASM、页面、模型清单、补丁的 SHA-256 与版本；写入后重新计算校验 |
-| `assets/licenses/CHANGELOG.md`（包内） | 含 1.6.9 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：**1.6.9**（versionCode 22）”） |
-| `assets/licenses/CHANGELOG_en.md`（包内） | 含 1.6.9 条目 | 与仓库 `CHANGELOG_en.md` 同步（“Current version: **1.6.9** (versionCode 22)”），无 CJK |
+| `dist/TinyASR-Android-1.7.0.apk` | 1,059,615 字节 | `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942` |
+| `dist/TinyASR-Android-1.7.0-source.zip` | 171 条目（Android 工程 + 上游源码快照 + README + 清单） | 大小/SHA-256 记录在 `dist/TinyASR-Android-1.7.0-release.json`（不写入包内文档，避免自引用） |
+| `dist/TinyASR-Android-1.7.0-release.json` | 发布清单 JSON | 记录 APK、源码包、WASM、页面、模型清单、补丁的 SHA-256 与版本；写入后重新计算校验 |
+| `assets/licenses/CHANGELOG.md`（包内） | 含 1.7.0 条目 | 与仓库 `CHANGELOG.md` 同步（“当前版本：**1.7.0**（versionCode 23）”） |
+| `assets/licenses/CHANGELOG_en.md`（包内） | 含 1.7.0 条目 | 与仓库 `CHANGELOG_en.md` 同步（“Current version: **1.7.0** (versionCode 23)”），无 CJK |
 | `assets/licenses/PRIVACY.md`、`CHANGES.md` 及 `PRIVACY_en.md`、`CHANGES_en.md`、`THIRD_PARTY_NOTICES.md`、`tinyasr-LICENSE.txt` | — | 与仓库对应文件逐字节同步（`APK_CHECK_OK` 校验；三份英文文档无 CJK） |
-| `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056`（v1.6.9 未改） |
-| `app/src/main/assets/web/index.html` | 108,508 字节 | 与包内一致；`d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2`（v1.6.5：检测优先；v1.6.6–v1.6.9 未改） |
-| `app/src/main/assets/web/index_en.html` | 108,188 字节 | 与包内一致；`f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a`（v1.6.5：检测优先；v1.6.6–v1.6.9 未改） |
-| `app/src/main/assets/web/tinyasr.wasm` | 888,328 字节 | `6963555c6aaf2720409b1b76457e1f27f4788b3d2ac61b2b00aa480ce1a7cb7f`（v1.6.6 重编：overdue + commit 修复；v1.6.9 未改） |
-| `app/src/main/assets/web/tinyasr-relaxed.wasm` | 884,414 字节 | `68450da63ff7145c1c41ec8846118ff53c1c1f94dc9559bf3693739e048e1650`（v1.6.6 重编；v1.6.9 未改） |
+| `app/src/main/assets/model-manifest.json` | 5,314 字节 | 41 文件，HF revision `fd84d0d9…f056`（v1.7.0 未改） |
+| `app/src/main/assets/web/index.html` | 108,508 字节 | 与包内一致；`d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2`（v1.6.5：检测优先；v1.6.6–v1.7.0 未改） |
+| `app/src/main/assets/web/index_en.html` | 108,188 字节 | 与包内一致；`f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a`（v1.6.5：检测优先；v1.6.6–v1.7.0 未改） |
+| `app/src/main/assets/web/tinyasr.wasm` | 888,328 字节 | `6963555c6aaf2720409b1b76457e1f27f4788b3d2ac61b2b00aa480ce1a7cb7f`（v1.6.6 重编：overdue + commit 修复；v1.6.7–v1.7.0 未改） |
+| `app/src/main/assets/web/tinyasr-relaxed.wasm` | 884,414 字节 | `68450da63ff7145c1c41ec8846118ff53c1c1f94dc9559bf3693739e048e1650`（v1.6.6 重编；v1.6.7–v1.7.0 未改） |
 | `app/src/main/assets/web/capability.html`（包内） | 2,023 字节 | 与仓库逐字节一致；`cd008191d2c890d8ddec833e3ed19f678cab7e12d576f9ab5560bb75957a9bec`（v1.6.9 新增本地只读能力探针） |
-| 引擎源码补丁 | — | `tools/patches/tinyasr-session-overdue.patch`（v1.6.2）+ `tools/patches/tinyasr-session-commit.patch`（v1.6.6）；v1.6.9 未改 |
-| 原生界面语言映射 | 579 条（571 中文文案 + 8 标点辅助） | `tools/ui_i18n_en.json` → `tools/gen_ui_text.py` → `UiText.java`（636 行，含 2 行 SPDX 头）；`test_web_patch.py` 全量校验（v1.6.9 新增离线导入/预检文案） |
-| 页面 i18n 替换 | 97 条 | `tools/web_i18n_en.json`；中文页 108,508 字节 / 英文页 108,188 字节（均无 CJK；v1.6.9 未改） |
-| 逻辑类（v1.6.9） | `MainActivity.java` 4,480 行；`WebAssetServer.java` 1,161 行；`OfflineModelImporter.java` 570 行；`OfflineImportPolicy.java` 155 行；`WebViewCapabilityPolicy.java` 88 行；`DiagLog.java` 646 行；`LogFilter.java` 174 行；`UiText.java` 636 行（均含 SPDX 头） | Java 合计 23 类 / 10,367 行；`DiagnosticRedactor.java` 61 行未改；`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11 |
-| 结构化事件日志 | `events.jsonl` + `events.old.jsonl` + 四条目诊断包 | 自 v1.6.4；v1.6.8 合并当前/旧事件；v1.6.9 未改；脱敏逻辑保持 |
-| 截图 | 13 张 PNG（v1.6.9 未新增） | 均 1080×1920，最终 APK 或历史版本采集；v1.6.9“下载与缓存”新增“导入离线模型”按钮、启动前有网络无关的能力预检，历史截图 03–06/12–13 的控件布局以实机为准 |
-| 测试 | **271 项** JVM 断言 + E2E（含 4 个虚拟麦克风实时用例）+ 发布工具测试 51 项 + 可选冒烟 `SMOKE_OK` | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 31 / `UiTextTest` 33 / `OfflineImportPolicyTest` 36 / `WebViewCapabilityPolicyTest` 11 + `MANIFEST_CHECK_OK` + `E2E_OK` + `SMOKE_OK` + `RELEASE_ARTIFACT_TESTS_OK passed=51` + `SPDX_OK files=58` |
-| 发布门禁 | `tools/ci.ps1 -CheckRepro`（默认 6 步；可选 `-SmokeAvd`） | `CI_OK ... release=ok`：`PATCH_TEST_OK`（中文 62 必需 + 11 禁止、英文 23 必需 + 无 CJK、i18n 579 检查）+ JVM 271 项 + `E2E_OK` + `SMOKE_OK` + 两次构建 5 阶段 identical（`REPRODUCIBLE_OK`）+ `APK_CHECK_OK`（7 权限、23 类、37 条目、中英文页面/探针页与许可文档）+ `SPDX_OK files=58`/`SOURCE_PACKAGE_OK entries=165`/`RELEASE_MANIFEST_OK` |
+| 引擎源码补丁 | — | `tools/patches/tinyasr-session-overdue.patch`（v1.6.2）+ `tools/patches/tinyasr-session-commit.patch`（v1.6.6）；v1.7.0 未改 |
+| 原生界面语言映射 | 579 条（571 中文文案 + 8 标点辅助） | `tools/ui_i18n_en.json` → `tools/gen_ui_text.py` → `UiText.java`（636 行，含 2 行 SPDX 头）；`test_web_patch.py` 全量校验（v1.7.0 未改） |
+| 页面 i18n 替换 | 97 条 | `tools/web_i18n_en.json`；中文页 108,508 字节 / 英文页 108,188 字节（v1.7.0 未改） |
+| 逻辑类（v1.7.0） | `MainActivity.java` 4,480 行；`WebAssetServer.java` 1,161 行；`OfflineModelImporter.java` 570 行；`OfflineImportPolicy.java` 155 行；`WebViewCapabilityPolicy.java` 88 行；`DiagLog.java` 646 行；`LogFilter.java` 174 行；`UiText.java` 636 行（均含 SPDX 头） | Java 合计 23 类 / 10,367 行；本版未改 Java |
+| 结构化事件日志 | `events.jsonl` + `events.old.jsonl` + 四条目诊断包 | 自 v1.6.4；v1.6.8 合并当前/旧事件；v1.7.0 未改 |
+| 截图 | 13 张 PNG（v1.7.0 未新增） | 均 1080×1920，最终 APK 或历史版本采集；v1.7.0 未改界面/页面，历史截图控件布局以实机为准 |
+| 测试 | **271 项** JVM 断言 + E2E（含 4 个虚拟麦克风实时用例）+ 发布工具 52 项 + Lint 包装器 35 项 + 模型夹具 17 项 + 可选冒烟 `SMOKE_OK` | `PcmResamplerTest` 9 / `ResumePlannerTest` 23 / `QuotaPlannerTest` 8 / `RecordingNamingTest` 30 / `SubtitleTest` 40 / `DiagnosticPackTest` 50 / `LogFilterTest` 31 / `UiTextTest` 33 / `OfflineImportPolicyTest` 36 / `WebViewCapabilityPolicyTest` 11 + `MANIFEST_CHECK_OK` + `E2E_OK` + `SMOKE_OK` + `RELEASE_ARTIFACT_TESTS_OK passed=52` + `ANDROID_LINT_TESTS_OK passed=35` + `LINT_OK errors=0 warnings=41` + `FETCH_MODELS_TESTS_OK passed=17` |
+| 发布门禁 | `tools/ci.ps1 -CheckRepro -WithLint -SmokeAvd <avd>`（默认 6 步；`-WithLint`/`-SmokeAvd` 可选） | `CI_OK ... e2e=ok repro=identical release=ok`：`PATCH_TEST_OK` + JVM 271 项 + `E2E_OK` + `REPRODUCIBLE_OK` + `APK_CHECK_OK`（7 权限、23 类、37 条目）+ `ANDROID_LINT_TESTS_OK passed=35` + `LINT_OK errors=0 warnings=41` + `SMOKE_OK` + `SPDX_OK files=62`/`SOURCE_PACKAGE_OK entries=171`/`RELEASE_MANIFEST_OK` + `RELEASE_ARTIFACT_TESTS_OK passed=52` |
 | 签名证书（SHA-256） | — | `b2f7280033e7a71af466f9129d1d3188e5d1d2434ffaf0508fcaec12994f65c7`（同 1.1.x 起） |
+| 归档：`dist/old/TinyASR-Android-1.6.9.apk` | 1,055,519 字节 | `85b4211545c193fa7a86f6b0258b0d5c0df0087d3aa62fb73f1d37e04b7a9dbd`（v1.6.9 原始交付） |
 | 归档：`dist/old/TinyASR-Android-1.6.8.apk` | 1,030,871 字节 | `6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290`（v1.6.8 原始交付） |
 | 归档：`dist/old/TinyASR-Android-1.6.7.apk` | 1,022,679 字节 | `9bc4182d598b74cc62944f6a11e44a264987c60a53a98c62b0da6a2ef7739ae1`（v1.6.7 原始交付） |
 | 归档：`dist/old/TinyASR-Android-1.6.6.apk` | 1,018,583 字节 | `6fe3d1fae6b6a21903eb7f06b5831d5143de1b743555cf233d7e7f0393885354`（v1.6.6 原始交付） |
@@ -1413,4 +1488,4 @@ E2E_OK
 | 归档：`dist/old/TinyASR-Android-1.4.2.apk` | 846,254 字节 | `a33a99b6390b829f2b059af62df1478e9b589b53fbfd44b9efe2805b5f2459ec`（同源 1.4.2 可复现重建） |
 | 归档：`dist/old/TinyASR-Android-1.4.1.apk` | 838,062 字节 | `345ff09b71c5620cefe2b21af80f663fd6b7a94b737bc8d3fd5a0d5a5efccd98` |
 
-历史版本校验和与验证记录见上文 §v1.6.8、§v1.6.7、§v1.6.6、§v1.6.5、§v1.6.4、§v1.6.3、§v1.6.2、§v1.6.1、§v1.6.0、§v1.5.1、§v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.6.8）归档在 `dist/old/`。
+历史版本校验和与验证记录见上文 §v1.6.9、§v1.6.8、§v1.6.7、§v1.6.6、§v1.6.5、§v1.6.4、§v1.6.3、§v1.6.2、§v1.6.1、§v1.6.0、§v1.5.1、§v1.5.0、§v1.4.3、§v1.4.2、§v1.4.1、§v1.4.0、§v1.3.0、§v1.2.1、§v1.2.0 各段；旧 APK（1.0.0–1.6.9）归档在 `dist/old/`。

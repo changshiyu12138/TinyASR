@@ -13,7 +13,7 @@ that is never part of the app or source release.
 
 Usage: python tools/e2e_web_test.py [--models DIR] [--en-wav FILE] [--zh-wav FILE]
 """
-import argparse, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, time, urllib.parse, wave
+import argparse, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.parse, wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE_DIR = os.path.join(tempfile.gettempdir(), "tinyasr-e2e-samples")
@@ -248,7 +248,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--web', default=os.path.join(ROOT, 'app', 'src', 'main', 'assets', 'web'))
     ap.add_argument('--models', default=os.path.join(os.path.dirname(ROOT), 'tinyasr', 'models'))
-    ap.add_argument('--chrome', default=r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+    default_chrome = (os.environ.get('CHROME_PATH') or shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chromium-browser') or r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+    ap.add_argument('--chrome', default=default_chrome)
     ap.add_argument('--en-wav', default=None, help='English test WAV (16 kHz mono)')
     ap.add_argument('--zh-wav', default=None, help='Chinese test WAV (16 kHz mono)')
     ap.add_argument('--port', type=int, default=8771)

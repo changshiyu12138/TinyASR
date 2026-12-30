@@ -103,9 +103,10 @@ def main():
     root = os.path.abspath(args.root)
     apk = os.path.abspath(args.apk)
     bt = args.build_tools or os.path.join(args.sdk, "build-tools", "35.0.0")
-    aapt2 = os.path.join(bt, "aapt2.exe")
-    apksigner = os.path.join(bt, "apksigner.bat")
-    zipalign = os.path.join(bt, "zipalign.exe")
+    win = os.name == "nt"
+    aapt2 = os.path.join(bt, "aapt2.exe" if win else "aapt2")
+    apksigner = os.path.join(bt, "apksigner.bat" if win else "apksigner")
+    zipalign = os.path.join(bt, "zipalign.exe" if win else "zipalign")
     failures = []
 
     def check(name, ok, detail=""):
