@@ -96,12 +96,31 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 35 platform and build-tools
+      - name: Ensure Android SDK 35 platform and build-tools
         shell: pwsh
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: |
+          $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { '' }
+          if (-not $sdk -or -not (Test-Path $sdk)) { throw 'Android SDK not found: ANDROID_HOME/ANDROID_SDK_ROOT is not set to an existing directory' }
+          $exe = if ($env:RUNNER_OS -eq 'Windows') { '.exe' } else { '' }
+          $jar = Join-Path $sdk 'platforms/android-35/android.jar'
+          $aapt2 = Join-Path $sdk ("build-tools/35.0.0/aapt2" + $exe)
+          $needed = @()
+          if (-not (Test-Path $jar)) { $needed += 'platforms;android-35' }
+          if (-not (Test-Path $aapt2)) { $needed += 'build-tools;35.0.0' }
+          Write-Host "ANDROID_SDK_ROOT=$sdk needed=$($needed -join ',')"
+          if ($needed.Count -gt 0) {
+            $smExe = if ($env:RUNNER_OS -eq 'Windows') { 'sdkmanager.bat' } else { 'sdkmanager' }
+            $candidates = @(
+              (Join-Path $sdk "cmdline-tools/latest/bin/$smExe"),
+              (Join-Path $sdk "cmdline-tools/bin/$smExe"),
+              (Join-Path $sdk "tools/bin/$smExe")
+            )
+            $sdkmanager = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $sdkmanager) { $sdkmanager = 'sdkmanager' }
+            & $sdkmanager "--sdk_root=$sdk" @needed
+            if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with exit code $LASTEXITCODE" }
+          }
+          if (-not (Test-Path $jar) -or -not (Test-Path $aapt2)) { throw 'Android SDK 35 platform/build-tools are still missing' }
 
       - name: Install Python E2E driver
         shell: pwsh
@@ -234,12 +253,31 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 35 platform and build-tools
+      - name: Ensure Android SDK 35 platform and build-tools
         shell: pwsh
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: |
+          $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { '' }
+          if (-not $sdk -or -not (Test-Path $sdk)) { throw 'Android SDK not found: ANDROID_HOME/ANDROID_SDK_ROOT is not set to an existing directory' }
+          $exe = if ($env:RUNNER_OS -eq 'Windows') { '.exe' } else { '' }
+          $jar = Join-Path $sdk 'platforms/android-35/android.jar'
+          $aapt2 = Join-Path $sdk ("build-tools/35.0.0/aapt2" + $exe)
+          $needed = @()
+          if (-not (Test-Path $jar)) { $needed += 'platforms;android-35' }
+          if (-not (Test-Path $aapt2)) { $needed += 'build-tools;35.0.0' }
+          Write-Host "ANDROID_SDK_ROOT=$sdk needed=$($needed -join ',')"
+          if ($needed.Count -gt 0) {
+            $smExe = if ($env:RUNNER_OS -eq 'Windows') { 'sdkmanager.bat' } else { 'sdkmanager' }
+            $candidates = @(
+              (Join-Path $sdk "cmdline-tools/latest/bin/$smExe"),
+              (Join-Path $sdk "cmdline-tools/bin/$smExe"),
+              (Join-Path $sdk "tools/bin/$smExe")
+            )
+            $sdkmanager = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $sdkmanager) { $sdkmanager = 'sdkmanager' }
+            & $sdkmanager "--sdk_root=$sdk" @needed
+            if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with exit code $LASTEXITCODE" }
+          }
+          if (-not (Test-Path $jar) -or -not (Test-Path $aapt2)) { throw 'Android SDK 35 platform/build-tools are still missing' }
 
       - name: Build and verify with an ephemeral test key
         shell: pwsh
