@@ -193,6 +193,7 @@ python tools\release_artifacts.py --root .
 
 - 维护者与编码代理开始修改前请阅读 [AGENTS.md](AGENTS.md)：其中列出构建/测试命令、必须保留的约束、版本发布与文档同步流程，以及未验证项的报告要求。
 - 架构、页面补丁、WASM 重建、模型下载与限制详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)；验证记录与历史哈希见 [TEST-REPORT.md](TEST-REPORT.md)。
+- **仓库对象格式**：本仓库使用 Git SHA-256（commit 为 64 位十六进制），请使用 Git 2.29+ 操作。托管 CI 不通过 `actions/checkout` 按提交 SHA 拉取，而是用按 `GITHUB_REF` 的内联 `git fetch` 重试并校验 `GITHUB_SHA`（原因与细节见 [AGENTS.md](AGENTS.md)）。
 - 托管 CI 为 [.github/workflows/ci.yml](.github/workflows/ci.yml)：在 push/PR 时运行 Windows/Ubuntu 主机门禁与 Ubuntu 临时密钥 APK 冒烟，不需要仓库 Secret；发布签名仍需本地密钥。提交前至少运行相关测试并同步文档计数，不要提交密钥、模型权重、TTS 语音样例、`build/` 或 `dist/old/`。
 
 ## 项目文档
