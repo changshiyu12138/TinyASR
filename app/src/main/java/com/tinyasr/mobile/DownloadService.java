@@ -78,7 +78,7 @@ public class DownloadService extends Service {
                 else s.running++;
                 s.got += Math.max(0L, st.got);
                 s.total += Math.max(0L, st.total);
-                if (s.firstName.isEmpty()) s.firstName = st.name;
+                if (s.firstName.isEmpty()) s.firstName = ModelNames.label(st.name);
             }
             if (s.active == 0 && srv.hasActiveDownloads()) {
                 // A handle was registered but its first progress state has not been published yet.

@@ -1,6 +1,20 @@
 # 版本更新日志 / 版本更新信息
 
-当前版本：**1.8.0**（versionCode 24）
+当前版本：**1.8.1**（versionCode 25）
+
+## 1.8.1 — 2026-12-30｜下载与缓存体验：ETA、失败重试、模型本地化与校验状态
+
+**功能与修复**
+- **下载 ETA**：下载管理器根据两次刷新间的实际进度估算剩余时间（样本间隔不足 400 ms 或没有进展时不显示），以 `m:ss` / `h:mm:ss` 显示在进度行；纯 Java `DownloadProgress`，新增 16 项 JVM 断言。
+- **失败条目行内重试**：下载失败、取消或遗留暂停的条目在下载管理器中显示“重试”；`WebAssetServer.retryDownload()` 复用原有校验、续传、单飞与配额流程，不依赖页面重新发起请求，并在成功、缓存命中或失败时正确更新状态。
+- **本地化模型名称**：下载中、失败/暂停、缓存列表、删除确认、操作提示与前台下载通知改用本地化语言/组件名称（`ModelNames`，41 个模型/组件，中文与 English 均覆盖），未知文件名回退原文件名。
+- **缓存信息增强**：缓存条目显示本地化名称、大小、下载时间（文件修改时间 `yyyy-MM-dd HH:mm`）与校验状态（`.verified` 与清单 SHA-256 匹配时显示“已校验”，否则“待校验”）。
+- **网络可用性校验**：`hasUsableNetwork()` 要求当前活动网络同时具备 `NET_CAPABILITY_INTERNET`、`NET_CAPABILITY_VALIDATED` 与 `NET_CAPABILITY_NOT_SUSPENDED`，避免未验证或挂起网络进入下载。
+
+**验证与兼容**
+- **JVM 与契约**：JVM 断言 **306 项**（新增 `DownloadProgressTest` 16 项、`UiTextTest` 5 项模型名称断言；`LogFilterTest` 44、`DiagnosticPackTest` 51）；`PATCH_TEST_OK`，页面与 97 条 web 替换未改；原生映射 **629 条**（621 条中文文案 + 8 条标点辅助）。
+- **主机与模拟器**：Android Lint 保持 **0 error / 41 warning**；`tools/android_smoke.py` 的 93 次日志/诊断 UI 回归通过；完整发布门禁（可复现构建、APK 校验、E2E、发布工具）结果见 `TEST-REPORT.md`。
+- **兼容性**：版本升至 **1.8.1 / versionCode 25**；应用页面、WASM、模型清单与 7 项权限均未改。真机 64 项清单仍待实体设备执行。
 
 ## 1.8.0 — 2026-12-30｜日志缓存与分页、诊断脱敏修复与全 UI 验证
 

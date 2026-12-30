@@ -1,6 +1,20 @@
 # Changelog
 
-Current version: **1.8.0** (versionCode 24)
+Current version: **1.8.1** (versionCode 25)
+
+## 1.8.1 - 2026-12-30 | Download and cache UX: ETA, inline retry, localized model names and verification state
+
+**Features and fixes**
+- **Download ETA**: the download manager estimates the remaining time from progress between two refreshes (hidden when the sample interval is under 400 ms or there is no progress) and shows it on the progress row as `m:ss` / `h:mm:ss`. Pure-Java `DownloadProgress`, with 16 new JVM assertions.
+- **Inline retry for failed entries**: failed, cancelled or leftover paused entries show a Retry button in the download manager. `WebAssetServer.retryDownload()` reuses the existing verification, resume, single-flight and quota pipeline without requiring a new page request, and updates state correctly on success, cache hit or failure.
+- **Localized model names**: active downloads, failed/paused entries, the cache list, delete confirmation, toasts and the foreground download notification now use localized language/component names (`ModelNames`, all 41 models/components in Chinese and English); unknown files fall back to the raw file name.
+- **Richer cache entries**: cached items show the localized name, size, download time (file modification time, `yyyy-MM-dd HH:mm`) and verification state (`.verified` matching the manifest SHA-256 shows Verified, otherwise Unverified).
+- **Validated network check**: `hasUsableNetwork()` now requires the active network to expose `NET_CAPABILITY_INTERNET`, `NET_CAPABILITY_VALIDATED` and `NET_CAPABILITY_NOT_SUSPENDED`, so unvalidated or suspended networks do not start a download.
+
+**Verification and compatibility**
+- **JVM and contracts**: **306 JVM assertions** (16 new `DownloadProgressTest` assertions and 5 new `UiTextTest` model-name assertions; `LogFilterTest` 44, `DiagnosticPackTest` 51); `PATCH_TEST_OK`; pages and the 97 web replacements are unchanged; native mappings contain **629 entries** (621 Chinese texts + 8 punctuation helpers).
+- **Host and emulator**: Android Lint stays at **0 errors / 41 warnings**; the 93-action log/diagnostic UI regression in `tools/android_smoke.py` passes; full release-gate results (reproducible build, APK checks, E2E, release tools) are in `TEST-REPORT.md`.
+- **Compatibility**: version **1.8.1 / versionCode 25**; pages, WASM, model manifest and the 7 permissions are unchanged. The 64-item real-device checklist still requires physical hardware.
 
 ## 1.8.0 - 2026-12-30 | Log caching and paging, diagnostic redaction fixes, and full UI verification
 

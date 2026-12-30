@@ -11,7 +11,7 @@
 - 原生与页面通过受信 JS 桥和 `NativeBridge` 事件通信（日志、录音电平/状态、分享导入、重新转写结果、识别上下文等）。
 - 模型不随 APK 分发，页面不包含模型文件；所有识别均在本机完成。
 
-主要源码（发布基线 v1.7.0：Java 共 23 个类、10,367 行；2026-12-30 v1.8.0 后为 10,603 行：`MainActivity` 日志对话框分页/复制本页、`DiagLog` 增量缓存、`LogFilter` 分页、`DiagnosticRedactor` 相对路径与事件脱敏，以及随附测试；v1.6.7 起每个 Java 源文件带 2 行 SPDX 许可头/版权行；v1.6.9 增加离线导入、WebView 启动预检及冒烟支持；英文界面由 `UiLocale`/`UiText` 驱动）：
+主要源码（发布基线 v1.7.0：Java 共 23 个类、10,367 行；2026-12-30 v1.8.1 后为 **25 个类、10,885 行**：v1.8.0 加入日志对话框分页/复制本页、`DiagLog` 增量缓存、`LogFilter` 分页、`DiagnosticRedactor` 相对路径与事件脱敏；v1.8.1 加入 `DownloadProgress`/`ModelNames` 与下载管理器 ETA/重试/本地化/校验状态，以及随附测试；v1.6.7 起每个 Java 源文件带 2 行 SPDX 许可头/版权行；v1.6.9 增加离线导入、WebView 启动预检及冒烟支持；英文界面由 `UiLocale`/`UiText` 驱动）：
 
 | 文件 | 职责 |
 |---|---|
@@ -30,7 +30,7 @@
 | `AppSettings.java` | SharedPreferences 设置（后台策略、仅 Wi‑Fi、缓存上限、首启标记、识别上下文、自动保存与保留条数等） |
 | `RecordingStore.java`、`RecordingProvider.java`、`RecordingNaming.java` | 录音库（WAV + JSON、校验、重命名、删除、导出/分享、时间轴 `segments`、schema 2 转写版本）；只读 `ContentProvider`（v1.6.3 新增 `/diagnostics/<file>` 分享诊断 ZIP）；纯 JVM 命名规则 |
 | `PcmResampler.java`、`ResumePlanner.java`、`QuotaPlanner.java`、`SubtitleFormatter.java`、`AllowedModels.java` | 纯逻辑/模型白名单：重采样、续传决策、LRU 淘汰、字幕格式化与合并、41 个官方模型文件名 |
-| `UiText.java`、`UiLocale.java` | v1.6.1：界面语言解析（跟随系统/手动）、`values-en` 资源配置与原生映射（v1.6.9 共 579 条：571 条中文文案 + 8 条标点辅助；2026-12-30 v1.8.0 后共 583 条：575 条中文文案 + 8 条标点辅助，`UiText.java` 640 行）；纯 Java 的 `UiText.resolve/translate/t` 可被 JVM 测试 |
+| `UiText.java`、`UiLocale.java` | v1.6.1：界面语言解析（跟随系统/手动）、`values-en` 资源配置与原生映射（v1.6.9 共 579 条：571 条中文文案 + 8 条标点辅助；2026-12-30 v1.8.1 后共 **629 条**：621 条中文文案 + 8 条标点辅助，`UiText.java` 686 行）；纯 Java 的 `UiText.resolve/translate/t` 可被 JVM 测试 |
 
 资源与工具：
 
@@ -45,7 +45,7 @@
 
 - **检测与解析**（`UiLocale.java`、`UiText.java`）：偏好值保存在 `settings` SharedPreferences 的 `ui_language`（`auto` / `zh` / `en`，默认 `auto`）。`UiText.resolve(pref, systemLanguage)`：显式 `zh`/`en` 直接生效；`auto` 时系统语言以 `zh` 开头（简体/繁体中文）使用中文，其他任何语言（en、ja、fr 等）回退 English。`UiLocale.systemLanguage()` 始终读取 `Resources.getSystem()` 的全局配置，避免已被覆盖的 Activity 资源造成“跟随系统”误判。
 - **应用语言**：`MainActivity`、`DownloadService`、`BackgroundRecordingService` 在 `attachBaseContext()` 调用 `UiLocale.wrap(base)`：设置 `UiText` 进程语言并用 `createConfigurationContext` 把资源 locale 设为 `zh_CN` 或 `en_US`（`values/strings.xml` 中文默认、`values-en/strings.xml` 英文）。`UiText.setLanguage` 在进入页面/服务线程前完成，`WebAssetServer`、`DiagLog`、`RecordingStore` 等通过 `UiText.t()` 使用同一语言。
-- **原生文案**：所有中文 Java 字符串字面量由迁移脚本统一包裹为 `UiText.t("中文原文")`（涉及 `MainActivity`、`WebAssetServer`、`DownloadService`、`BackgroundRecordingService`、`DiagLog`、`RecordingStore`，v1.6.1 为 474 条中文文案 + 8 条标点辅助，v1.6.2 为 489 条中文文案 + 8 条标点辅助，v1.6.3 为 515 条中文文案 + 8 条标点辅助，v1.6.5 为 516 条中文文案 + 8 条标点辅助，v1.6.8 为 520 条中文文案 + 8 条标点辅助，v1.6.9 为 571 条中文文案 + 8 条标点辅助，映射表共 579 条；2026-12-30 v1.8.0 为 575 条中文文案 + 8 条标点辅助，映射表共 583 条）；`tools/ui_i18n_en.json` 保存中文原文到英文的映射，`tools/gen_ui_text.py` 生成 `UiText.java` 的静态 `EN` Map。中文模式直接返回原文，英文模式查表；未知键原样返回。新增中文界面字面量时必须同时加入 JSON 并重新生成 `UiText.java`（`tools/test_web_patch.py` 会检查未包裹字面量、缺失翻译、CJK 残留与格式占位符一致性）。
+- **原生文案**：所有中文 Java 字符串字面量由迁移脚本统一包裹为 `UiText.t("中文原文")`（涉及 `MainActivity`、`WebAssetServer`、`DownloadService`、`BackgroundRecordingService`、`DiagLog`、`RecordingStore`，v1.6.1 为 474 条中文文案 + 8 条标点辅助，v1.6.2 为 489 条中文文案 + 8 条标点辅助，v1.6.3 为 515 条中文文案 + 8 条标点辅助，v1.6.5 为 516 条中文文案 + 8 条标点辅助，v1.6.8 为 520 条中文文案 + 8 条标点辅助，v1.6.9 为 571 条中文文案 + 8 条标点辅助，映射表共 579 条；2026-12-30 v1.8.1 为 621 条中文文案 + 8 条标点辅助，映射表共 629 条（含 41 个模型/组件本地化名称））；`tools/ui_i18n_en.json` 保存中文原文到英文的映射，`tools/gen_ui_text.py` 生成 `UiText.java` 的静态 `EN` Map。中文模式直接返回原文，英文模式查表；未知键原样返回。新增中文界面字面量时必须同时加入 JSON 并重新生成 `UiText.java`（`tools/test_web_patch.py` 会检查未包裹字面量、缺失翻译、CJK 残留与格式占位符一致性）。
 - **切换与重载**：菜单“界面语言（跟随系统 / 简体中文 / English）”调用 `showLanguageDialog()`；确认后 `applyUiLanguage()` 保存偏好、设置 `UiText` 语言并 `recreate()` Activity；页面随新语言重新加载。录音中、重新转写中或存在活动下载时拒绝切换并提示先结束；切换确认提示当前页面未保存的转写会丢失。模型缓存、设置、录音、识别上下文等数据不受影响；未新增权限与网络访问。
 - **Web 页面双语**：`tools/prepare_web_assets.py` 先按原流程生成中文 `index.html`（v1.6.9：108,508 字节，SHA-256 `d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2`；页面自 v1.6.5 未改），再通过 `tools/web_i18n_en.json` 的 97 条有序替换生成英文 `index_en.html`（v1.6.9：108,188 字节，SHA-256 `f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a`）；英文页 `<html lang="en">`、无 CJK 字符，功能钩子/CSP/时间轴/上下文/错误响应体等同中文页。`WebAssetServer.WEB_ASSETS` 增加 `index_en.html`；`UiText.isEnglish()` 时 `/web/index.html` 实际提供英文页，中文模式仍提供中文页。
 - **原生-页面状态前缀约定**：`MainActivity` 的 `NativeBridge.log` 用 `t("正在下载")`、`t("启动失败")`、`t("模型下载失败")` 识别页面状态。英文页对应输出 `Downloading …`、`Startup failed: …`、`Model download failed (…)`，中文页保持原中文前缀；两种语言下通知权限请求与首启失败页检测都成立（模拟器已验证英文失败页与重试）。
@@ -150,6 +150,15 @@
 - **冒烟验证**：`tools/android_smoke.py` 扩展为 93 次 UI 操作。通过 `dumpsys`/`uiautomator` 与 `logcat`/导出文件交叉验证：分页与边界、搜索 `onboarding` 得 `Matched 2 / 159`、清空搜索回最新页、刷新 `readBytes=292 < chars=15678`、复制 5663 字符后在“编辑 / 粘贴”回读同为 5663 字符、下载诊断取消不产生文件、未脱敏/脱敏 ZIP 均含 4 个合法条目且脱敏后 `report.txt`/`tinyasr.log`/`page-diagnostic.json`/`events.jsonl` 均不含 `Download/TinyASR`/`tinyasr-diagnostics-`、分享取消不发 Chooser、脱敏分享到达 `ChooserActivityLauncher`、关于对话框开关、清空取消保留日志、确认清空后 UI 仅 2 条且再导出 `tinyasr.log` 仅 359 字符并含清空标记、无 `app process start`、页面退出产生 clean exit marker。模拟器为 Android 15 ATD（API 35，en-US）。
 - **测试与限制**：`tools/run-java-tests.ps1` 通过，JVM **285** 项（`LogFilterTest` 44、`DiagnosticPackTest` 51 等）；`test_web_patch.py` 的 `PATCH_TEST_OK` 与页面字节未变；`ci.ps1 -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -SkipE2e -WithLint` 为 `LINT_OK errors=0 warnings=41`、`CI_OK`。冒烟仍为可选项（`ci.ps1 -SmokeAvd`），未纳入默认六步或托管工作流；ATD 系统中 `com.android.bluetooth` 在作为分享目标时自身崩溃，冒烟将其记录为非本应用崩溃并继续，不计为 TinyASR 失败。**版本号、`CHANGELOG`/`CHANGES` 与文档已更新至 1.8.0/24；临时验证密钥构建在源码副本中通过完整门禁**（`CI_OK version=1.8.0 (24) ... e2e=ok repro=identical release=ok`，APK 1,063,711 字节 / `ed95ced5…`；副本中 `check_apk.py` 以 `--cert-sha256` 使用临时证书指纹，E2E、Lint、93 次 UI 操作冒烟、发布工具 52、SPDX 62、源码包 172 均通过）。**正式签名 APK、`dist/` 下的 1.8.0 源码包与发布清单尚未生成**，仍保留 v1.7.0 正式产物；正式发布需使用原发布密钥口令并重跑完整门禁。
 
+## 2.11 下载与缓存体验：ETA、行内重试、本地化名称与校验状态（v1.8.1，2026-12-30，待正式签名发布）
+
+- **ETA**：纯 Java `DownloadProgress.etaSeconds(got,total,prevGot,prevMillis,nowMillis)` 根据两次刷新间的增量计算平均速率与剩余秒数；样本间隔 <400 ms、无进展、非法值返回 -1，已完成返回 0。`clock()` 输出 `m:ss`/`h:mm:ss`，`etaLabel()` 只在 >0 时返回值。`MainActivity.showDownloadManagerDialog()` 用 `Map<String,long[]> etaSamples` 保存各运行中条目的上一次采样，暂停/取消/完成时移除；仅当 ETA >0 时在进度行显示“预计剩余 / ETA”。`DownloadProgressTest` 16 项断言覆盖算术与格式边界。
+- **失败条目行内重试**：`WebAssetServer.retryDownload(name)` 在状态锁内确认未处于导入/清理/在途下载后，启动后台线程调用内部 `serveModel(name)` 并消费其响应流；复用单飞、Range/If-Range 续传、固定源、大小+SHA-256、`.verified`、配额、前台通知与 HTTP 503/507 错误文案。缓存命中或完整成功后回写 `DlState DONE`，HTTP/异常失败回写 `FAILED` 并保留错误文案；`MainActivity` 对 FAILED/CANCELLED/遗留 PAUSED 且不再下载的条目显示“重试”。
+- **本地化模型名称**：`ModelNames.label(file)` 为 41 个模型/组件（38 个语言包 + Silero VAD、tinylid、tinypar）返回 `UiText.t(中文名)`；中文名沿用页面 `MODEL_ZH`，英文名来自页面 `MODELS` 并补齐 `en-fa.tzf` 为 "English / Persian"；未知文件回退原始文件名。用于下载中/失败列表、缓存列表、删除确认、Toast 与 `DownloadService` 前台通知。UiText 共 629 条（621 中文 + 8 标点）。
+- **缓存下载时间与校验状态**：`WebAssetServer.isCachedVerified(name)` 检查 `.verified` marker 是否与清单 SHA-256 一致（只读 marker，不重新哈希大文件）；缓存条目的按钮文本显示本地化名称、大小、下载时间（文件 `lastModified` 按 `yyyy-MM-dd HH:mm`）与“已校验/待校验”。缓存刷新签名纳入 mtime。删除确认框文案同样使用本地化名称。
+- **网络可用性校验**：`hasUsableNetwork()` 要求活动网络同时具备 `NET_CAPABILITY_INTERNET`、`NET_CAPABILITY_VALIDATED`、`NET_CAPABILITY_NOT_SUSPENDED`；未验证或挂起网络不再开始下载，仍沿用原有 503 文案与 Toast。
+- **验证**：`JAVA_TESTS_OK` **306** 项（新增 `DownloadProgressTest` 16 项、`UiTextTest` 模型名称 5 项；`LogFilterTest` 44、`DiagnosticPackTest` 51）；`UiText` 629 条；SPDX **67** 个源码文件（新增 5 个源文件/测试文件）、源码包 **177** 条目；Lint `errors=0 warnings=41`。Android 15 ATD 实测：下载管理器打开；Wi‑Fi 开关 Off→On→Off 时按钮与摘要同步；缓存上限 300→150→300 MiB；使用临时 debuggable 测试构建注入仅用于 UI 的缓存文件后，列表显示 `Chinese (Simplified, Traditional) … Downloaded … · Verified` 与 `Silero VAD (voice activity detection) … Downloaded … · Unverified`，点击后删除确认使用本地化名称（取消，不删除）。**限制**：ATD 无网络，ETA 的实时显示与失败条目重试的真实网络路径未在模拟器执行（ETA 算术由 JVM 断言覆盖，重试复用既有下载管线并通过编译与静态检查）；真机 64 项仍待验证；正式签名 APK、`dist/` 1.8.1 发布产物待原发布密钥补签。
+
 ## 3. Web 页面生成与补丁
 
 `tools/prepare_web_assets.py` 从上游 TinyASR 网页演示（`dkaraush/tinyasr`，当前固定基于 commit `39021c5`；默认读取与本仓库同级的 `tinyasr/web`，可用 `--src`、`--out` 覆盖）生成 Android 使用页：
@@ -223,7 +232,7 @@
 **CI 门禁** `tools/ci.ps1`（`-CheckRepro` 追加第二次构建逐阶段比较；支持 `-SkipE2e`、`-SkipBuild`、`-SkipApkCheck`、`-SkipPatchTest`、`-SkipReleaseArtifacts`、`-ModelsDir`、`-UpstreamDir`、`-VersionName`、`-VersionCode`；可选 `-SmokeAvd <avd>` 在 APK 校验后运行模拟器冒烟，可选 `-WithLint` 运行 Lint 包装器单测与 Android Lint（默认关闭）；默认共 6 步）：
 
 1. 页面补丁契约 `tools/test_web_patch.py`：确定性重生成、页面一致、62 必需 + 11 禁止标记、英文 23 标记、6 个脚本块语法检查；
-2. `tools/run-java-tests.ps1`：**285 项 JVM 断言**（`PcmResamplerTest` 9、`ResumePlannerTest` 23、`QuotaPlannerTest` 8、`RecordingNamingTest` 30、`SubtitleTest` 40、`DiagnosticPackTest` 51、`LogFilterTest` 44、`UiTextTest` 33、`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11）+ `check_manifest.py`；
+2. `tools/run-java-tests.ps1`：**306 项 JVM 断言**（`PcmResamplerTest` 9、`DownloadProgressTest` 16、`ResumePlannerTest` 23、`QuotaPlannerTest` 8、`RecordingNamingTest` 30、`SubtitleTest` 40、`DiagnosticPackTest` 51、`LogFilterTest` 44、`UiTextTest` 38、`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11）+ `check_manifest.py`；
 3. 主机 E2E `tools/e2e_web_test.py`：中文页中英文真实 WASM 转写、时间轴/自动滚动/`last-transcription`/`error`/识别上下文三路径与清空、v1.6.2 诊断快照与模拟引擎错误后的恢复重转写；v1.6.3 追加英文页完整转写与恢复用例；v1.6.4 英文自动检测标签更新为 `Auto-detect language`；v1.6.5 增加 3 个 Chrome 虚拟麦克风实时检测用例（检测优先/错误语种不下载/已保存语种预加载）；v1.6.6 增加 1 个连续中文实时提交用例（60 秒夹具，录音中须出现已提交段落与时间轴分段）；
 4. APK 构建；`-CheckRepro` 时比较两次构建的 `app-unsigned.apk`、`app-with-dex.apk`、`app-aligned.apk`、`classes.dex` 与最终 APK 是否 identical；
 5. `tools/check_apk.py`：包名/versionName/versionCode、精确 7 项权限、必需类（含 `DownloadService`、`UiText`、`UiLocale`、`DiagnosticPack`、`DiagnosticRedactor`、`LogFilter`、`OfflineImportPolicy`、`OfflineModelImporter`、`WebViewCapabilityPolicy`）、`RecordingProvider`（名称/authority/exported/grantUriPermissions）、`apksigner` v2+v3 与证书指纹、`zipalign -c -p 4`、无模型文件（按扩展名检查）、必需资产（含中文页、`index_en.html`、`capability.html` 与英文文档）、包内页面/英文页/探针页/模型清单/8 份文档（含 3 份英文文档）与仓库逐字节一致、英文页与英文文档无 CJK、中英文包内 CHANGELOG 当前版本行匹配；共 23 类、37 条目；

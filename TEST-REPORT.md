@@ -1,4 +1,54 @@
-# TinyASR Android 构建与验证记录（当前源码 v1.8.0，待正式签名发布）
+# TinyASR Android 构建与验证记录（当前源码 v1.8.1，待正式签名发布）
+
+## v1.8.1 验证构建与发布准备（2026-12-30，临时密钥）
+
+> **状态**：源码版本已升至 **1.8.1（versionCode 25）**，`CHANGELOG.md`/`CHANGELOG_en.md`、`CHANGES.md`/`CHANGES_en.md` 与文档已同步。完整门禁在源码副本中用**临时验证密钥**通过（APK **1,071,903 字节** / SHA-256 `b4d1b123f339f67722b1b2aeab03b7134eed6aec04a05daef6a25c4ac3f0fd6d`，临时证书指纹 `5aa3633e120c36586e8c9c87266f01a064fe71b04850c0922fe337cfc1c5b2d6`）。**正式签名 APK、`dist/` 下的 1.8.1 APK/源码包/发布清单尚未生成**：当前环境未配置原发布密钥口令（`TINYASR_KS_PASS`），而正式发布必须沿用发布证书 `b2f72800…65c7` 才能覆盖升级。`dist/` 目前仍保留最近已签名的 v1.7.0 产物；临时验证构建不可覆盖安装正式版。
+
+### 改动范围（v1.8.1 下载与缓存体验，含 v1.8.0 日志/诊断改动）
+
+- **下载 ETA**：`DownloadProgress.etaSeconds()` 根据两次刷新间的 `got/total` 与毫秒时间估算剩余秒数（样本间隔 <400 ms、无进展、非法值返回 -1，已完成返回 0）；`clock()`/`etaLabel()` 输出 `m:ss` / `h:mm:ss`。`MainActivity` 下载管理器为运行中条目保存采样并在进度行显示“预计剩余 / ETA”，暂停/取消/完成时移除。
+- **失败条目行内重试**：`WebAssetServer.retryDownload()` 在后台调用内部 `serveModel()` 并消费响应流，复用既有单飞、Range/If-Range 续传、固定源、大小+SHA-256、`.verified`、配额、前台通知与 HTTP 503/507 文案；缓存命中或成功后回写 DONE，HTTP 错误或异常回写 FAILED 并保留错误文案。`MainActivity` 为 FAILED/CANCELLED/遗留 PAUSED 且不在下载中的条目显示“重试”。
+- **本地化模型/组件名称**：新增纯 Java `ModelNames`（41 个模型/组件：38 个语言包 + Silero VAD、tinylid、tinypar），中文名称沿用页面映射，英文名称补齐（含 `en-fa` = English / Persian）；下载中/失败列表、缓存列表、删除确认、Toast 与 `DownloadService` 前台通知均使用本地化名称，未知文件名回退原名。`UiText` 增至 **629 条**（621 中文文案 + 8 标点）。
+- **缓存下载时间与校验状态**：缓存条目显示本地化名称、大小、下载时间（文件 mtime `yyyy-MM-dd HH:mm`）与“已校验/待校验”；`WebAssetServer.isCachedVerified()` 检查 `.verified` marker 是否与清单 SHA-256 一致，缓存刷新签名纳入 mtime。删除确认框使用本地化名称。
+- **网络可用性校验**：`hasUsableNetwork()` 要求活动网络同时具备 `NET_CAPABILITY_INTERNET`、`NET_CAPABILITY_VALIDATED`、`NET_CAPABILITY_NOT_SUSPENDED`，未验证/挂起网络不再开始下载。
+- v1.8.0 的日志增量缓存、每页 100 条分页与“复制本页”、脱敏导出相对路径/事件流修复及 93 步日志/诊断 UI 冒烟保留，历史证据见下方 v1.8.0 段落。
+
+### 完整验证门禁（临时密钥，2026-12-30）
+
+在源码副本 `%TEMP%\tinyasr-1.8.1-verify` 中执行：`tools\ci.ps1 -CheckRepro -WithLint -SmokeAvd tinyasr_test -Sdk D:\tools\android-sdk -ModelsDir D:\codes\tinyasr\models -UpstreamDir D:\codes\tinyasr`，签名环境为临时验证密钥；因 `check_apk.py` 默认强制正式发布证书指纹，副本中的 `ci.ps1` 仅临时追加 `check_apk.py --cert-sha256 <临时证书指纹>`，未改动仓库脚本。首次运行时模拟器仍装有旧临时密钥版本导致 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，卸载旧测试包后重跑通过。退出码 **0**，关键输出（路径随环境变化）：
+
+```text
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+JAVA_TESTS_OK
+E2E_OK
+[CI 4/6] reproducibility: identical across two builds (REPRODUCIBLE_OK)
+APK_CHECK_OK apk=...\TinyASR-Android-1.8.1.apk size=1071903 sha256=b4d1b123f339f67722b1b2aeab03b7134eed6aec04a05daef6a25c4ac3f0fd6d entries=37
+ANDROID_LINT_TESTS_OK passed=35 failed=0
+LINT_OK errors=0 warnings=41 issues=41
+SMOKE_OK package=com.tinyasr.mobile serial=emulator-5554 ui_actions=93
+RELEASE_ARTIFACT_TESTS_OK passed=52
+SPDX_OK files=67 license=GPL-3.0-or-later
+SOURCE_PACKAGE_OK file=dist/TinyASR-Android-1.8.1-source.zip size=5980348 sha256=babc57dc39e51b7cae2684b2a2189cb5902755e3f1c9c8560cc447710c38cdb4 entries=177
+RELEASE_MANIFEST_OK file=dist/TinyASR-Android-1.8.1-release.json size=2109 sha256=acb6b49cc97fe84f961bf8d80e86dd8db487a959be6096d94c5689878e2cf654
+CI_OK version=1.8.1 (25) apk=...\TinyASR-Android-1.8.1.apk size=1071903 sha256=b4d1b123f339f67722b1b2aeab03b7134eed6aec04a05daef6a25c4ac3f0fd6d e2e=ok repro=identical release=ok
+```
+
+- JVM **306 项**：`DownloadProgressTest` 16（新增，ETA 算术/边界/格式）、`UiTextTest` 38（新增 5 项模型名称断言）、`LogFilterTest` 44、`DiagnosticPackTest` 51、`PcmResamplerTest` 9、`ResumePlannerTest` 23、`QuotaPlannerTest` 8、`RecordingNamingTest` 30、`SubtitleTest` 40、`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11。`PATCH_TEST_OK` 页面与 97 条 web 替换未改；`UiText` **629 条**（621 中文 + 8 标点；`UiText.java` 686 行）。
+- 上述临时副本的源码包/发布清单是在 README、TEST-REPORT 等文档最终定稿前生成的候选产物；定稿后已在本地 `build/verification/` 重新生成对应 1.8.1 候选产物。正式签名发布时以发布的 `release.json` 为准。
+
+### 下载管理模拟器实测（Android 15 ATD，API 35，en-US）
+
+- **Wi‑Fi 开关**：打开“Downloads & cache”，初始摘要 `Used 0.00 MiB / limit 300 MiB · Wi‑Fi-only downloads: Off`；点击 `Wi‑Fi only: Off` 后按钮与摘要均变为 On；再点击恢复 Off。
+- **缓存上限**：点击 `Limit 300 MiB` 打开“Cache size limit”列表（60/150/300/600/1200 MiB 与 Cancel）；选择 `Limit 150 MiB` 后按钮与摘要变为 `limit 150 MiB`；再选回 300 MiB 恢复。
+- **缓存列表与本地化/校验状态**：使用仅本机的临时 debuggable 构建与 `run-as` 注入 UI 测试缓存文件（非真实模型，不随包发布）：列表显示 `Chinese (Simplified, Traditional)   0.00 MiB / Downloaded 2026-12-30 18:45 · Verified` 与 `Silero VAD (voice activity detection)   0.00 MiB / Downloaded 2026-12-30 18:46 · Unverified`。点击中文条目后删除确认框标题为 `Delete cached model?`、正文使用本地化名称 `Chinese (Simplified, Traditional)`（点击 Cancel，未删除）。
+- 限制：ATD 无网络，未在模拟器执行真实下载，因此 **ETA 的实时显示与失败条目行内重试的真实网络路径未实测**；ETA 算术由 `DownloadProgressTest` 16 项断言覆盖，重试复用既有下载管线并通过编译/静态检查。联网环境或真机需复验 ETA、暂停/继续/取消后的重试及 Wi‑Fi/移动网络切换。
+- 日志/诊断 UI 的 93 步冒烟在本次门禁中继续通过；其详细证据保留在下方 v1.8.0 段落。
+
+### 发现与限制（v1.8.1）
+
+- **未签名发布**：1.8.1 验证 APK 使用临时证书，不可覆盖安装正式版；正式 `dist/TinyASR-Android-1.8.1.apk`、对应 `-source.zip`/`-release.json` 与托管 CI 重验需在提供原发布密钥口令后生成。最新正式签名发布仍为 1.7.0。
+- 模拟器证据仅代表 API 35 ATD，不替代实体真机的 64 项清单；真机应复验真实下载 ETA、失败重试、Wi‑Fi/移动网络切换、验证状态与下载时间显示。
+- 台账更新：U-04、U-07、S-10 关闭，§1 审计项由 36/16/0 变为 **39/13/0**（U 5/2/0、S 8/2/0；其余域不变）。
 
 ## v1.8.0 验证构建与发布准备（2026-12-30，临时密钥）
 

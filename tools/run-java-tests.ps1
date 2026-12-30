@@ -31,6 +31,8 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 Write-Host '[1/3] javac (PcmResampler + UiText + DiagnosticPack + LogFilter + bridges + tests)...'
 $files = @(
     (Join-Path $src 'PcmResampler.java'),
+    (Join-Path $src 'DownloadProgress.java'),
+    (Join-Path $src 'ModelNames.java'),
     (Join-Path $src 'ResumePlanner.java'),
     (Join-Path $src 'QuotaPlanner.java'),
     (Join-Path $src 'RecordingNaming.java'),
@@ -42,6 +44,8 @@ $files = @(
     (Join-Path $src 'OfflineImportPolicy.java'),
     (Join-Path $src 'WebViewCapabilityPolicy.java'),
     (Join-Path $testSrc 'com/tinyasr/mobile/PcmResamplerBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/DownloadProgressBridge.java'),
+    (Join-Path $testSrc 'com/tinyasr/mobile/ModelNamesBridge.java'),
     (Join-Path $testSrc 'com/tinyasr/mobile/ResumePlannerBridge.java'),
     (Join-Path $testSrc 'com/tinyasr/mobile/QuotaPlannerBridge.java'),
     (Join-Path $testSrc 'com/tinyasr/mobile/RecordingNamingBridge.java'),
@@ -52,6 +56,7 @@ $files = @(
     (Join-Path $testSrc 'com/tinyasr/mobile/OfflineImportPolicyBridge.java'),
     (Join-Path $testSrc 'com/tinyasr/mobile/WebViewCapabilityBridge.java'),
     (Join-Path $testSrc 'PcmResamplerTest.java'),
+    (Join-Path $testSrc 'DownloadProgressTest.java'),
     (Join-Path $testSrc 'ResumePlannerTest.java'),
     (Join-Path $testSrc 'QuotaPlannerTest.java'),
     (Join-Path $testSrc 'RecordingNamingTest.java'),
@@ -68,6 +73,8 @@ if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 Write-Host '[2/3] PcmResamplerTest + ... + SubtitleTest + DiagnosticPackTest + LogFilterTest + UiTextTest...'
 & java -cp $out PcmResamplerTest
 $resamplerExit = $LASTEXITCODE
+& java -cp $out DownloadProgressTest
+$downloadProgressExit = $LASTEXITCODE
 & java -cp $out ResumePlannerTest
 $plannerExit = $LASTEXITCODE
 & java -cp $out QuotaPlannerTest
@@ -86,7 +93,7 @@ $uiTextExit = $LASTEXITCODE
 $offlineImportExit = $LASTEXITCODE
 & java -cp $out WebViewCapabilityPolicyTest
 $webViewCapabilityExit = $LASTEXITCODE
-$unitExit = if ($resamplerExit -eq 0 -and $plannerExit -eq 0 -and $quotaExit -eq 0 -and $recordingExit -eq 0 -and $subtitleExit -eq 0 -and $diagnosticPackExit -eq 0 -and $logFilterExit -eq 0 -and $uiTextExit -eq 0 -and $offlineImportExit -eq 0 -and $webViewCapabilityExit -eq 0) { 0 } else { 1 }
+$unitExit = if ($resamplerExit -eq 0 -and $downloadProgressExit -eq 0 -and $plannerExit -eq 0 -and $quotaExit -eq 0 -and $recordingExit -eq 0 -and $subtitleExit -eq 0 -and $diagnosticPackExit -eq 0 -and $logFilterExit -eq 0 -and $uiTextExit -eq 0 -and $offlineImportExit -eq 0 -and $webViewCapabilityExit -eq 0) { 0 } else { 1 }
 
 Write-Host '[3/3] model manifest consistency (python)...'
 & $py (Join-Path $root 'tools/check_manifest.py')
@@ -97,5 +104,5 @@ if ($unitExit -eq 0 -and $manifestExit -eq 0) {
     Write-Host 'JAVA_TESTS_OK'
     exit 0
 }
-Write-Host ("JAVA_TESTS_FAILED (resampler={0}, planner={1}, quota={2}, recording={3}, subtitle={4}, diagnosticPack={5}, logFilter={6}, uiText={7}, offlineImport={8}, webViewCapability={9}, manifest={10})" -f $resamplerExit, $plannerExit, $quotaExit, $recordingExit, $subtitleExit, $diagnosticPackExit, $logFilterExit, $uiTextExit, $offlineImportExit, $webViewCapabilityExit, $manifestExit)
+Write-Host ("JAVA_TESTS_FAILED (resampler={0}, downloadProgress={1}, planner={2}, quota={3}, recording={4}, subtitle={5}, diagnosticPack={6}, logFilter={7}, uiText={8}, offlineImport={9}, webViewCapability={10}, manifest={11})" -f $resamplerExit, $downloadProgressExit, $plannerExit, $quotaExit, $recordingExit, $subtitleExit, $diagnosticPackExit, $logFilterExit, $uiTextExit, $offlineImportExit, $webViewCapabilityExit, $manifestExit)
 exit 1

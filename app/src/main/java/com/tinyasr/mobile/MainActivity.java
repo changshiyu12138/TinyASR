@@ -1199,6 +1199,7 @@ public class MainActivity extends Activity {
         // Rebuild only when the snapshot changes: avoids flicker, keeps the UI idle when nothing moves
         // (also keeps accessibility/automation services able to settle), and cuts the polling cost.
         final String[] lastSignature = {""};
+        final Map<String, long[]> etaSamples = new HashMap<>();
         refresh[0] = () -> {
             if (!dialog.isShowing()) return;
             java.util.List<WebAssetServer.DlState> states = assetServer.downloadStates();
@@ -1209,14 +1210,15 @@ public class MainActivity extends Activity {
                 sig.append(st.name).append(':').append(st.status).append(':').append(st.got)
                         .append(':').append(st.error).append(';');
             }
-            for (File f : cached) sig.append(f.getName()).append(':').append(f.length()).append(';');
+            for (File f : cached) sig.append(f.getName()).append(':').append(f.length()).append(':')
+                    .append(f.lastModified()).append(';');
             sig.append(totalCached).append('/').append(AppSettings.cacheQuotaMb(this))
                     .append('/').append(AppSettings.wifiOnly(this));
             String signature = sig.toString();
             if (!signature.equals(lastSignature[0])) {
                 lastSignature[0] = signature;
                 list.removeAllViews();
-                populateDownloadManager(list, states, cached, totalCached, refresh, dialog);
+                populateDownloadManager(list, states, cached, totalCached, etaSamples, refresh, dialog);
             }
 
             int quotaMb = AppSettings.cacheQuotaMb(this);
@@ -1249,19 +1251,35 @@ public class MainActivity extends Activity {
 
     private void populateDownloadManager(LinearLayout list, java.util.List<WebAssetServer.DlState> states,
                                          java.util.List<File> cached, long totalCached,
+                                         final Map<String, long[]> etaSamples,
                                          final Runnable[] refresh, final AlertDialog dialog) {
             if (states.isEmpty() && cached.isEmpty()) {
                 list.addView(rowText(t("尚未下载任何模型。首次录音或选择语言时会自动下载所需组件与语言包。")));
             }
             for (WebAssetServer.DlState st : states) {
                 if (st.status == WebAssetServer.DlState.DONE && !assetServer.isDownloading(st.name)) continue;
+                String display = ModelNames.label(st.name);
                 LinearLayout item = new LinearLayout(this);
                 item.setOrientation(LinearLayout.HORIZONTAL);
                 item.setPadding(0, dp(4), 0, dp(4));
                 TextView tv = new TextView(this);
-                String pct = st.total > 0 ? String.format(Locale.US, " %.1f/%.1f MiB", st.got / 1048576.0, st.total / 1048576.0) : "";
-                tv.setText(st.name + "\n" + st.statusText() + pct + (st.host.isEmpty() ? "" : " · " + st.host)
-                        + (st.error.isEmpty() ? "" : "\n" + st.error));
+                StringBuilder text = new StringBuilder(display).append("\n").append(st.statusText());
+                if (st.total > 0) {
+                    text.append(String.format(Locale.US, " %.1f/%.1f MiB", st.got / 1048576.0, st.total / 1048576.0));
+                }
+                if (!st.host.isEmpty()) text.append(" · ").append(st.host);
+                if (st.status == WebAssetServer.DlState.RUNNING && !assetServer.isPaused(st.name)) {
+                    long now = SystemClock.elapsedRealtime();
+                    long[] prev = etaSamples.get(st.name);
+                    long eta = prev == null ? -1L
+                            : DownloadProgress.etaSeconds(st.got, st.total, prev[0], prev[1], now);
+                    etaSamples.put(st.name, new long[]{st.got, now});
+                    if (eta > 0L) text.append(" · ").append(t("预计剩余 ")).append(DownloadProgress.etaLabel(eta));
+                } else {
+                    etaSamples.remove(st.name);
+                }
+                if (!st.error.isEmpty()) text.append("\n").append(st.error);
+                tv.setText(text.toString());
                 tv.setTextSize(12f);
                 tv.setTextColor(getColor(R.color.text));
                 item.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1272,10 +1290,10 @@ public class MainActivity extends Activity {
                     pause.setTextSize(12f);
                     pause.setOnClickListener(v -> {
                         if (assetServer.isPaused(st.name)) {
-                            if (assetServer.resumeDownload(st.name)) toast(t("已继续下载：") + st.name);
+                            if (assetServer.resumeDownload(st.name)) toast(t("已继续下载：") + display);
                             else toast(t("下载状态已变化，请重试"));
                         } else {
-                            if (assetServer.pauseDownload(st.name)) toast(t("已暂停下载：") + st.name);
+                            if (assetServer.pauseDownload(st.name)) toast(t("已暂停下载：") + display);
                             else toast(t("下载状态已变化，请重试"));
                         }
                         refresh[0].run();
@@ -1284,26 +1302,44 @@ public class MainActivity extends Activity {
                     cancel.setTextSize(12f);
                     cancel.setOnClickListener(v -> {
                         assetServer.cancelDownload(st.name);
-                        toast(t("已取消下载：") + st.name);
+                        toast(t("已取消下载：") + display);
                         refresh[0].run();
                     });
                     actions.addView(pause);
                     actions.addView(cancel);
                     item.addView(actions);
+                } else if (st.status == WebAssetServer.DlState.FAILED
+                        || st.status == WebAssetServer.DlState.CANCELLED
+                        || st.status == WebAssetServer.DlState.PAUSED) {
+                    Button retry = dialogButton(t("重试"));
+                    retry.setTextSize(12f);
+                    retry.setOnClickListener(v -> {
+                        if (assetServer.retryDownload(st.name)) toast(t("已重新开始下载：") + display);
+                        else toast(t("下载状态已变化，请重试"));
+                        refresh[0].run();
+                    });
+                    item.addView(retry);
                 }
                 list.addView(item);
             }
             if (!cached.isEmpty()) {
                 list.addView(rowText(t("已缓存（点条目可删除）：")));
                 for (File f : cached) {
-                    Button b = dialogButton(f.getName() + "   " + String.format(Locale.US, "%.2f MiB", f.length() / 1048576.0));
+                    String name = f.getName();
+                    StringBuilder label = new StringBuilder(ModelNames.label(name))
+                            .append("   ").append(String.format(Locale.US, "%.2f MiB", f.length() / 1048576.0));
+                    if (f.lastModified() > 0L) {
+                        label.append("\n").append(t("下载于 ")).append(formatCacheTime(f.lastModified()));
+                    }
+                    label.append(" · ").append(assetServer.isCachedVerified(name) ? t("已校验") : t("待校验"));
+                    Button b = dialogButton(label.toString());
                     b.setTextSize(12f);
                     b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lp.setMargins(0, dp(2), 0, dp(2));
                     b.setLayoutParams(lp);
-                    b.setOnClickListener(v -> confirmDeleteCached(f.getName()));
+                    b.setOnClickListener(v -> confirmDeleteCached(name));
                     list.addView(b);
                 }
             }
@@ -1348,17 +1384,22 @@ public class MainActivity extends Activity {
     }
 
     private void confirmDeleteCached(final String name) {
+        final String display = ModelNames.label(name);
         new AlertDialog.Builder(this)
                 .setTitle(t("删除缓存的模型？"))
-                .setMessage(name + t("\n\n删除后如需使用该语言/组件需重新下载。"))
+                .setMessage(display + t("\n\n删除后如需使用该语言/组件需重新下载。"))
                 .setPositiveButton(t("删除"), (d, w) -> {
                     long freed = assetServer.deleteCached(name);
                     DiagLog.i("ui", "deleted cached file " + name + ", freed=" + freed);
-                    toast(freed > 0 ? t("已删除 ") + name + t("（释放 ") + String.format(Locale.US, "%.2f", freed / 1048576.0) + t(" MiB）")
+                    toast(freed > 0 ? t("已删除 ") + display + t("（释放 ") + String.format(Locale.US, "%.2f", freed / 1048576.0) + t(" MiB）")
                             : t("未删除（可能在下载中）"));
                 })
                 .setNegativeButton(t("取消"), null)
                 .show();
+    }
+
+    private String formatCacheTime(long millis) {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(millis));
     }
 
     // ------------------------------------------------------------------ offline model import (v1.6.9)

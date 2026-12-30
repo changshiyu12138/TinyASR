@@ -912,6 +912,89 @@ final class WebAssetServer {
         }
     }
 
+    /**
+     * v1.8.1: true when the cached file has a matching manifest verification marker. This is a
+     * cheap marker check for the cache list; full SHA-256 verification still happens when the file
+     * is actually served or reused.
+     */
+    boolean isCachedVerified(String name) {
+        if (name == null || !allowedModels.contains(name)) return false;
+        ModelMeta meta = manifest.get(name);
+        File dest = new File(modelsDir, name);
+        File marker = new File(modelsDir, name + ".verified");
+        if (meta == null || !dest.isFile() || !marker.isFile()) return false;
+        try (InputStream in = new FileInputStream(marker)) {
+            return new String(readAll(in), StandardCharsets.UTF_8).trim().equalsIgnoreCase(meta.sha256);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * v1.8.1: retries a failed/cancelled download from the in-app manager without a page request.
+     * It reuses the exact same verified download pipeline (single-flight, Range resume, SHA-256 and
+     * quota checks) by starting a background consumer for an internal model response.
+     */
+    boolean retryDownload(String name) {
+        if (name == null || !allowedModels.contains(name)) return false;
+        synchronized (stateLock) {
+            if (importing || clearing || activeDownloads.containsKey(name)) return false;
+        }
+        DlState st = stateFor(name);
+        st.status = DlState.RUNNING;
+        st.error = "";
+        st.updatedAt = System.currentTimeMillis();
+        Thread worker = new Thread(() -> {
+            try {
+                WebResourceResponse response = serveModel(name);
+                if (response == null) throw new IOException("no response");
+                int code = response.getStatusCode();
+                InputStream in = response.getData();
+                if (code >= 400) {
+                    String body = "";
+                    if (in != null) {
+                        try { body = new String(readAll(in), StandardCharsets.UTF_8).trim(); } catch (Throwable ignored) { }
+                        try { in.close(); } catch (Throwable ignored) { }
+                    }
+                    DlState failed = stateFor(name);
+                    if (failed.status != DlState.CANCELLED) {
+                        failed.status = DlState.FAILED;
+                        failed.error = body.isEmpty() ? "HTTP " + code : body;
+                        failed.updatedAt = System.currentTimeMillis();
+                    }
+                    return;
+                }
+                if (in == null) return;
+                byte[] buf = new byte[16 * 1024];
+                while (in.read(buf) != -1) { /* drain the internal stream; the server worker writes the cache */ }
+                try { in.close(); } catch (Throwable ignored) { }
+                DlState done = stateFor(name);
+                ModelMeta meta = manifest.get(name);
+                if (meta != null && done.status != DlState.CANCELLED
+                        && new File(modelsDir, name).isFile()) {
+                    // Cache hits return a file stream without starting the background download worker.
+                    done.status = DlState.DONE;
+                    done.got = meta.size;
+                    done.total = meta.size;
+                    done.error = "";
+                    done.updatedAt = System.currentTimeMillis();
+                }
+            } catch (Throwable e) {
+                DlState failed = stateFor(name);
+                if (failed.status != DlState.CANCELLED && failed.status != DlState.DONE) {
+                    failed.status = DlState.FAILED;
+                    if (failed.error == null || failed.error.isEmpty()) failed.error = String.valueOf(e.getMessage());
+                    failed.updatedAt = System.currentTimeMillis();
+                }
+                DiagLog.w("model", "retry worker failed for " + name + ": " + e);
+            }
+        }, "tinyasr-retry-" + name);
+        worker.setDaemon(true);
+        worker.start();
+        DiagLog.i("model", "download retry requested: " + name);
+        return true;
+    }
+
     private File partEtagFile(String name) {
         return new File(modelsDir, name + ".part.etag");
     }
@@ -1033,7 +1116,10 @@ final class WebAssetServer {
             Network n = cm.getActiveNetwork();
             if (n == null) return false;
             NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            return caps != null
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
         } catch (Exception e) {
             return true;
         }

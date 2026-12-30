@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 TinyASR Android contributors
 import com.tinyasr.mobile.UiTextBridge;
+import com.tinyasr.mobile.ModelNamesBridge;
 
 /** v1.6.1: interface language detection and English string lookup (plain JVM, no Android). */
 public class UiTextTest {
@@ -66,6 +67,16 @@ public class UiTextTest {
         eq("t() uses zh", UiTextBridge.t("取消"), "取消");
         UiTextBridge.setLanguage("fr");
         eq("unsupported language falls back to zh", UiTextBridge.language(), "zh");
+
+        // v1.8.1: localized model/component labels for the download manager and cache list.
+        UiTextBridge.setLanguage("zh");
+        eq("model label zh", ModelNamesBridge.label("zh.tzf.gz"), "中文（简体 / 繁体）");
+        eq("component label zh", ModelNamesBridge.label("silero_vad.onnx.gz"), "Silero VAD（语音活动检测）");
+        eq("unknown model keeps file name", ModelNamesBridge.label("unknown.bin"), "unknown.bin");
+        UiTextBridge.setLanguage("en");
+        eq("model label en", ModelNamesBridge.label("zh.tzf.gz"), "Chinese (Simplified, Traditional)");
+        eq("en-fa model label en", ModelNamesBridge.label("en-fa.tzf.gz"), "English / Persian");
+        UiTextBridge.setLanguage("zh");
 
         System.out.println("UiTextTest: passed=" + passed + " failed=" + failed);
         if (failed != 0) System.exit(1);
