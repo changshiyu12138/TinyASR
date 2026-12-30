@@ -178,8 +178,17 @@ jobs:
             }
           }
           if (-not $runE2e) { $ciArgs += '-SkipE2e' }
-          & pwsh @ciArgs
-          exit $LASTEXITCODE
+          $gateLog = Join-Path $env:RUNNER_TEMP 'host-gate.log'
+          & pwsh @ciArgs *> $gateLog
+          $gateCode = $LASTEXITCODE
+          Get-Content -Path $gateLog -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+          if ($gateCode -ne 0) {
+            $tail = (Get-Content -Path $gateLog -Encoding UTF8 -Tail 30 -ErrorAction SilentlyContinue) -join ' | '
+            $tail = ($tail -replace '\r?\n', ' ' -replace '::', ':')
+            if ($tail.Length -gt 1500) { $tail = $tail.Substring(0, 1500) }
+            Write-Host "::error title=Host gate failed (exit $gateCode)::$tail"
+            exit $gateCode
+          }
 
       - name: Upload Android Lint report
         if: always()
