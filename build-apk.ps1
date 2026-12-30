@@ -25,8 +25,8 @@
 #>
 param(
     [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'D:\tools\android-sdk' }),
-[string]$VersionName = '1.8.1',
-[int]$VersionCode = 25,
+[string]$VersionName = '1.8.2',
+[int]$VersionCode = 26,
     [string]$KsPath = $env:TINYASR_KS_PATH,
     [string]$KsPass = $env:TINYASR_KS_PASS,
     [string]$KeyAlias = $(if ($env:TINYASR_KEY_ALIAS) { $env:TINYASR_KEY_ALIAS } else { 'tinyasr' })

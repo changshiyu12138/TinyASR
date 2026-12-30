@@ -20,6 +20,7 @@ final class AppSettings {
     static final String KEY_ONBOARDED = "onboarded";
     static final String KEY_AUTO_SAVE_REC = "auto_save_recording";
     static final String KEY_REC_KEEP = "recording_keep";
+    static final String KEY_SECURE_SCREEN = "secure_screen";
     static final String KEY_CTX_TITLE = "ctx_title";
     static final String KEY_CTX_DESCRIPTION = "ctx_description";
     static final String KEY_CTX_CAPTION = "ctx_caption";
@@ -81,6 +82,18 @@ final class AppSettings {
 
     static void setRecordingKeepCount(Context c, int count) {
         prefs(c).edit().putInt(KEY_REC_KEEP, Math.max(0, count)).apply();
+    }
+
+    /**
+     * v1.8.2: optional sensitive mode. When on, the activity adds FLAG_SECURE so the system blocks
+     * screenshots/screen recordings and hides the content from recent-task previews. Off by default.
+     */
+    static boolean secureScreen(Context c) {
+        return prefs(c).getBoolean(KEY_SECURE_SCREEN, false);
+    }
+
+    static void setSecureScreen(Context c, boolean value) {
+        prefs(c).edit().putBoolean(KEY_SECURE_SCREEN, value).apply();
     }
 
     // ------------------------------------------------------------------ v1.6.1 UI language

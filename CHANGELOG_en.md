@@ -1,6 +1,17 @@
 # Changelog
 
-Current version: **1.8.1** (versionCode 25)
+Current version: **1.8.2** (versionCode 26)
+
+## 1.8.2 - 2026-12-30 | Privacy and security closeout: optional sensitive mode and legacy public log export removed
+
+**Features and fixes**
+- **Optional sensitive mode (S-09)**: The menu adds "Privacy & security (sensitive mode)", off by default. When enabled, the main window sets `FLAG_SECURE`, blocking system screenshots and screen recording and hiding content from recent-app previews; disabling clears it immediately. Stored locally in SharedPreferences (`settings`, `secure_screen`); no network and no new permission. Screen casting or accessibility features may be affected on some devices.
+- **Legacy public log export removed (C-08)**: Removed the unused raw-log "save" code that wrote `tinyasr-log-*.txt` to public "Download/TinyASR/". Diagnostic logs remain available through download/share in "Diagnostic log" (sharing uses a private cache and a read-only URI grant), and copied log text goes only to the clipboard.
+
+**Verification and compatibility**
+- **JVM and contracts**: **309 JVM assertions** (`UiTextTest` adds 3 sensitive-mode/legacy-copy assertions for 41 total); `PATCH_TEST_OK`; pages and the 97 web replacements are unchanged; native mappings contain **633 entries** (625 Chinese texts + 8 punctuation helpers).
+- **Emulator and gate**: Android 15 ATD verified the privacy and security dialog toggle, persistence and the `FLAG_SECURE` window flag (see `TEST-REPORT.md`); Android Lint remains **0 error / 41 warning**; the 93-action log/diagnostics UI regression continues to pass; see `TEST-REPORT.md` for the complete temporary-key gate.
+- **Compatibility**: Version **1.8.2 / versionCode 26**; pages, WASM, model manifest and the 7 permissions are unchanged. The 64-item real-device checklist still requires physical hardware.
 
 ## 1.8.1 - 2026-12-30 | Download and cache UX: ETA, inline retry, localized model names and verification state
 

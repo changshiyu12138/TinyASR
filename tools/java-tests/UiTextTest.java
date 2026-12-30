@@ -78,6 +78,14 @@ public class UiTextTest {
         eq("en-fa model label en", ModelNamesBridge.label("en-fa.tzf.gz"), "English / Persian");
         UiTextBridge.setLanguage("zh");
 
+        // v1.8.2: sensitive-mode copy and removal of the legacy raw-log save messages.
+        eq("en translates privacy menu", UiTextBridge.translate("en", "隐私与安全（敏感模式）"),
+                "Privacy & security (sensitive mode)");
+        eq("en translates sensitive-mode state", UiTextBridge.translate("en", "敏感模式（禁止截屏与最近任务预览）："),
+                "Sensitive mode (block screenshots and recent-app previews): ");
+        eq("legacy raw-log export string removed",
+                UiTextBridge.translate("en", "日志已保存到：下载/TinyASR/"), "日志已保存到：下载/TinyASR/");
+
         System.out.println("UiTextTest: passed=" + passed + " failed=" + failed);
         if (failed != 0) System.exit(1);
     }

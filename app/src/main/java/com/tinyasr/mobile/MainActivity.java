@@ -297,6 +297,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         DiagLog.init(getApplicationContext());
         installCrashHandler();
+        applySecureScreenFlag();
         setContentView(R.layout.activity_main);
         setupSystemBars();
 
@@ -3247,6 +3248,7 @@ public class MainActivity extends Activity {
                 t("录音文件（保存 / 播放 / 分享 / 导出 / 删除）"),
                 t("转写时间轴（复制带时间 / 导出 SRT、VTT）"),
                 t("录制与后台设置"),
+                t("隐私与安全（敏感模式）"),
                 t("识别上下文（热词 / 术语）") + (ctxSet ? t(" · 已设置") : ""),
                 t("诊断日志（搜索 / 筛选 / 下载 / 分享）"),
                 t("开源许可与声明"),
@@ -3262,11 +3264,12 @@ public class MainActivity extends Activity {
                         case 2: showRecordingsDialog(); break;
                         case 3: showTimelineMenu(); break;
                         case 4: showRecordingSettingsDialog(); break;
-                        case 5: showRecognitionContextDialog(); break;
-                        case 6: showLogsDialog(); break;
-                        case 7: showLicenseChooser(); break;
-        case 8: showTextAssetDialog(t("隐私政策"), docAsset("PRIVACY")); break;
-                        case 9: showLanguageDialog(); break;
+                        case 5: showPrivacySecurityDialog(); break;
+                        case 6: showRecognitionContextDialog(); break;
+                        case 7: showLogsDialog(); break;
+                        case 8: showLicenseChooser(); break;
+                        case 9: showTextAssetDialog(t("隐私政策"), docAsset("PRIVACY")); break;
+                        case 10: showLanguageDialog(); break;
                         default: break;
                     }
                 })
@@ -3471,6 +3474,7 @@ public class MainActivity extends Activity {
                 + t("• 音频焦点保护：来电/闹钟/其他应用打断时自动停止\n")
                 + t("• 耳机拔出自动停止录音\n")
                 + t("• 切后台策略可选：停止录音（默认）或前台服务继续录音\n")
+                + t("• 可选敏感模式（v1.8.2，默认关闭）：禁止截屏、录屏与最近任务预览\n")
                 + t("• 语音识别与转写全部在本机完成，音频与文字不上传\n\n")
                 + t("【模型与诊断】\n")
                 + t("• APK 不内置模型：按需下载 + 固定版本 + SHA-256 校验 + 缓存复用\n")
@@ -3618,6 +3622,25 @@ public class MainActivity extends Activity {
                 .setTitle(t("录音文件设置"))
                 .setView(box)
                 .setNegativeButton(t("关闭"), null)
+                .show();
+    }
+
+    /** v1.8.2: optional sensitive mode applying FLAG_SECURE to the main window. */
+    private void showPrivacySecurityDialog() {
+        final boolean enabled = AppSettings.secureScreen(this);
+        final String state = enabled ? t("开") : t("关");
+        new AlertDialog.Builder(this)
+                .setTitle(t("隐私与安全"))
+                .setMessage(t("敏感模式（禁止截屏与最近任务预览）：") + state + "\n\n"
+                        + t("开启后阻止截屏、录屏与最近任务预览；适合处理敏感内容，可能影响投屏；默认关闭。"))
+                .setPositiveButton(enabled ? t("关闭敏感模式") : t("开启敏感模式"), (d, w) -> {
+                    final boolean next = !enabled;
+                    AppSettings.setSecureScreen(this, next);
+                    applySecureScreenFlag();
+                    DiagLog.i("ui", "sensitive screen mode " + (next ? "enabled" : "disabled"));
+                    toast(next ? t("已开启敏感模式：禁止截屏和最近任务预览") : t("已关闭敏感模式"));
+                })
+                .setNegativeButton(t("取消"), null)
                 .show();
     }
 
@@ -4397,9 +4420,19 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ lifecycle
 
+    /** v1.8.2: keep FLAG_SECURE in sync with the local preference; off by default. */
+    private void applySecureScreenFlag() {
+        if (AppSettings.secureScreen(this)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        applySecureScreenFlag();
         if (webView != null) webView.onResume();
         if (webView != null && !preflightPassed && !preflightInProgress && capabilityDialog == null
                 && !isFinishing() && !isDestroyed()) {

@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Persistent diagnostic log (app logcat + rotating files in filesDir/logs/tinyasr.log and tinyasr.old.log).
- * The in-app "诊断" dialog can view, copy, clear and export it (Downloads/TinyASR on API 29+).
+ * The in-app "诊断" dialog can view, copy and clear it, and download or share a diagnostic ZIP.
  * Since v1.6.8 each log segment keeps up to 2 MiB; the current and previous segments are read,
  * displayed, searched and exported together (same for events.jsonl / events.old.jsonl), so a long
  * recording that triggers rotation no longer loses the earlier half from the diagnostic bundle.
@@ -542,53 +542,6 @@ final class DiagLog {
     }
 
     /**
-     * Saves the current log as UTF-8 text. On Android 10+ it is written to the shared Downloads/TinyASR
-     * folder via MediaStore (no storage permission needed); on older versions or if that fails it falls
-     * back to the app-specific external directory or internal files dir.
-     *
-     * Must be called off the main thread (does file/MediaStore I/O).
-     *
-     * @return a user-facing message describing where the file was saved (or the error).
-     */
-    static String export(Context context) {
-        String text = readAll();
-        String name = "tinyasr-log-" + formatFileNow() + ".txt";
-        byte[] data = text.getBytes(StandardCharsets.UTF_8);
-
-        if (Build.VERSION.SDK_INT >= 29 && context != null) {
-            try {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TinyASR");
-                Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) throw new IOException("MediaStore insert returned null");
-                try (OutputStream os = context.getContentResolver().openOutputStream(uri)) {
-                    if (os == null) throw new IOException("openOutputStream returned null");
-                    os.write(data);
-                }
-                log("INFO", "diag", t("日志已导出到 下载/TinyASR/") + name);
-                return t("日志已保存到：下载/TinyASR/") + name;
-            } catch (Throwable t) {
-                log("WARN", "diag", "MediaStore export failed: " + t);
-            }
-        }
-
-        try {
-            File dir = context != null ? context.getExternalFilesDir("logs") : null;
-            if (dir == null) dir = new File(appContext.getFilesDir(), "logs");
-            if (!dir.isDirectory()) dir.mkdirs();
-            File f = new File(dir, name);
-            try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
-            log("INFO", "diag", t("日志已导出到 ") + f.getAbsolutePath());
-            return t("日志已保存到：") + f.getAbsolutePath();
-        } catch (Throwable t) {
-            log("ERROR", "diag", "export failed: " + t);
-            return t("保存日志失败：") + t;
-        }
-    }
-
-    /**
      * v1.6.2: builds the human-readable diagnostic report that is bundled with the page snapshot and the raw
      * application log. Device identifiers are included (the user explicitly downloads this to report a problem);
      * transcript text, audio, files, location and contacts are not.
@@ -658,9 +611,11 @@ final class DiagLog {
     }
 
     /**
-     * v1.6.2: downloads a ZIP with report.txt, page-diagnostic.json and tinyasr.log. Same destination rules as
-     * {@link #export(Context)}: MediaStore Downloads/TinyASR on Android 10+, app external/internal files otherwise.
-     * Must be called off the main thread.
+     * v1.6.2: downloads a ZIP with report.txt, page-diagnostic.json, tinyasr.log and events.jsonl. On
+     * Android 10+ it is written to the public Downloads/TinyASR folder via MediaStore (no storage
+     * permission needed); on older versions or if that fails it falls back to the app-specific
+     * external directory or internal files dir. Only this user-triggered diagnostic bundle remains;
+     * the legacy raw-log save path was removed in v1.8.2. Must be called off the main thread.
      */
     static String exportDiagnostics(Context context, String pageSnapshot, String appState) {
         return exportDiagnostics(context, pageSnapshot, appState, false);

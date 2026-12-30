@@ -9,11 +9,6 @@
   "(读取日志失败: ": "(Failed to read logs: ",
   " [INFO] [diag] 日志已清空\n": " [INFO] [diag] Log cleared\n",
   "[diag] 日志已清空": "[diag] log cleared",
-  "日志已导出到 下载/TinyASR/": "Log exported to Downloads/TinyASR/",
-  "日志已保存到：下载/TinyASR/": "Log saved to: Downloads/TinyASR/",
-  "日志已导出到 ": "Log exported to ",
-  "日志已保存到：": "Log saved to: ",
-  "保存日志失败：": "Failed to save log: ",
   "模型下载": "Model downloads",
   "正在下载模型/组件时显示进度与暂停、取消操作": "Shows progress and pause/cancel actions while downloading models or components",
   "模型下载已暂停": "Model download paused",
@@ -627,5 +622,14 @@
   "已重新开始下载：": "Restarting download: ",
   "下载于 ": "Downloaded ",
   "已校验": "Verified",
-  "待校验": "Unverified"
+  "待校验": "Unverified",
+  "隐私与安全（敏感模式）": "Privacy & security (sensitive mode)",
+  "隐私与安全": "Privacy & security",
+  "敏感模式（禁止截屏与最近任务预览）：": "Sensitive mode (block screenshots and recent-app previews): ",
+  "开启后阻止截屏、录屏与最近任务预览；适合处理敏感内容，可能影响投屏；默认关闭。": "When enabled, blocks screenshots, screen recording and recent-app previews. Use it for sensitive content; screen casting may be affected. Off by default.",
+  "开启敏感模式": "Enable sensitive mode",
+  "关闭敏感模式": "Disable sensitive mode",
+  "已开启敏感模式：禁止截屏和最近任务预览": "Sensitive mode enabled: screenshots and recent-app previews are blocked",
+  "已关闭敏感模式": "Sensitive mode disabled",
+  "• 可选敏感模式（v1.8.2，默认关闭）：禁止截屏、录屏与最近任务预览\n": "• Optional sensitive mode (v1.8.2, off by default): blocks screenshots, screen recording and recent-app previews\n"
 }

@@ -29,11 +29,6 @@ final class UiText {
         m.put("(读取日志失败: ", "(Failed to read logs: ");
         m.put(" [INFO] [diag] 日志已清空\n", " [INFO] [diag] Log cleared\n");
         m.put("[diag] 日志已清空", "[diag] log cleared");
-        m.put("日志已导出到 下载/TinyASR/", "Log exported to Downloads/TinyASR/");
-        m.put("日志已保存到：下载/TinyASR/", "Log saved to: Downloads/TinyASR/");
-        m.put("日志已导出到 ", "Log exported to ");
-        m.put("日志已保存到：", "Log saved to: ");
-        m.put("保存日志失败：", "Failed to save log: ");
         m.put("模型下载", "Model downloads");
         m.put("正在下载模型/组件时显示进度与暂停、取消操作", "Shows progress and pause/cancel actions while downloading models or components");
         m.put("模型下载已暂停", "Model download paused");
@@ -648,6 +643,15 @@ final class UiText {
         m.put("下载于 ", "Downloaded ");
         m.put("已校验", "Verified");
         m.put("待校验", "Unverified");
+        m.put("隐私与安全（敏感模式）", "Privacy & security (sensitive mode)");
+        m.put("隐私与安全", "Privacy & security");
+        m.put("敏感模式（禁止截屏与最近任务预览）：", "Sensitive mode (block screenshots and recent-app previews): ");
+        m.put("开启后阻止截屏、录屏与最近任务预览；适合处理敏感内容，可能影响投屏；默认关闭。", "When enabled, blocks screenshots, screen recording and recent-app previews. Use it for sensitive content; screen casting may be affected. Off by default.");
+        m.put("开启敏感模式", "Enable sensitive mode");
+        m.put("关闭敏感模式", "Disable sensitive mode");
+        m.put("已开启敏感模式：禁止截屏和最近任务预览", "Sensitive mode enabled: screenshots and recent-app previews are blocked");
+        m.put("已关闭敏感模式", "Sensitive mode disabled");
+        m.put("• 可选敏感模式（v1.8.2，默认关闭）：禁止截屏、录屏与最近任务预览\n", "• Optional sensitive mode (v1.8.2, off by default): blocks screenshots, screen recording and recent-app previews\n");
         EN = Collections.unmodifiableMap(m);
     }
 

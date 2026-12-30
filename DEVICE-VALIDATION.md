@@ -9,8 +9,8 @@
 
 | 字段 | 值 |
 |---|---|
-| 应用版本 / versionCode | 1.8.1 / 25（待正式签名）；最近正式签名发布 1.7.0 / 23 |
-| APK SHA-256 | 1.8.1 临时密钥验证构建 `b4d1b123f339f67722b1b2aeab03b7134eed6aec04a05daef6a25c4ac3f0fd6d`（1,071,903 字节，不可作为正式覆盖升级包）；最近正式签名 1.7.0 `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（1,059,615 字节；见 `TEST-REPORT.md` §v1.7.0） |
+| 应用版本 / versionCode | 1.8.2 / 26（暂未正式签名，v2.0 前不推进）；最近正式签名发布 1.7.0 / 23 |
+| APK SHA-256 | 1.8.2 临时密钥验证构建 `29475e3fc116f5b7ff09cd91a177fb6b2289c675df858ecf4481e30a24f2a451`（1,071,903 字节，不可作为正式覆盖升级包）；最近正式签名 1.7.0 `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（1,059,615 字节；见 `TEST-REPORT.md` §v1.7.0） |
 | 设备型号 / 厂商 | |
 | Android 版本 / API | |
 | WebView 提供方 / 版本 | |
@@ -184,3 +184,5 @@ adb shell run-as com.tinyasr.mobile ls files/recordings   # 仅 debuggable 包�
 > 15) 日志与诊断包 UI 缓存、分页与验证（v1.8.0，版本号已升至 1.8.0/24，2026-12-30；临时密钥验证构建，待正式签名）：Android 15 ATD（API 35、WebView 124、1080×1920、en-US）使用临时测试密钥 APK 完成 93 次 UI 操作：日志 159 条分 2 页，上一页/下一页与首末页禁用态、搜索 `onboarding` 得 2/159 并清除后恢复最新页、刷新缓存计数 `readBytes=292 < chars=15678`、复制本页 5663 字符并在“编辑 / 粘贴”回读 5663 字符；诊断下载取消无文件、未脱敏/脱敏 ZIP 各 4 条目、脱敏后报告/日志/页面/事件均不含 `Download/TinyASR` 或 `tinyasr-diagnostics-`；分享取消无 Chooser、脱敏确认到达 `ChooserActivityLauncher`；关于可打开关闭；清空取消保留 175 条、确认后 UI 2 条、再导出日志仅 359 字符且无 `app process start`；关闭、返回与 clean exit marker 正常。系统 `com.android.bluetooth` 在作为分享目标时于 ATD 上自身崩溃，非本应用进程。当前发布 APK 仍为 1.7.0；真机请在既有日志项 D-A2/D-A3 中追加复验：分页/边界、仅复制当前页粘贴一致、脱敏诊断包无相对路径/文件名泄漏、清空后导出内容及各按钮的取消/确认分支。1.8.0 版本号、`CHANGELOG`/`CHANGES` 与文档已更新；临时密钥验证构建 1,063,711 字节 / `ed95ced5…` 通过完整门禁（临时证书指纹，不可覆盖正式版）；正式签名 APK 与 `dist/` 1.8.0 发布产物待补签。
 
 > 16) 下载与缓存体验（v1.8.1，versionCode 25，2026-12-30；临时密钥验证构建，待正式签名）：Android 15 ATD（API 35、WebView 124、1080×1920、en-US）实测下载管理器：Wi‑Fi 开关 Off→On→Off 时按钮与摘要同步；缓存上限 300→150→300 MiB 并恢复；使用仅本机临时 debuggable 验证构建与注入的 UI 测试缓存条目（非真实模型、不随包发布），列表显示 `Chinese (Simplified, Traditional) … Downloaded 2026-12-30 18:45 · Verified` 与 `Silero VAD (voice activity detection) … Downloaded 2026-12-30 18:46 · Unverified`；点击缓存条目弹出使用本地化名称的删除确认（已取消，未删除）。JVM 306 项（`DownloadProgressTest` 16、`UiTextTest` 新增 5 项模型名称断言）；完整门禁（临时密钥，副本中 `check_apk --cert-sha256` 使用临时证书指纹）通过，验证 APK 1,071,903 字节 / `b4d1b123…`（临时证书指纹 `5aa3633e…b2d6`）。**限制**：ATD 无网络，下载 ETA 的实时显示与失败条目行内重试的实时网络路径未在模拟器执行（ETA 算术由 JVM 断言覆盖，重试复用既有下载管线并通过编译/静态检查）；真机或联网环境仍需复验实际下载 ETA、暂停/继续/取消后的重试与移动网络/Wi‑Fi 切换。当前正式签名发布仍为 1.7.0；1.8.1 版本号/`CHANGELOG`/`CHANGES`/文档已更新，正式签名 APK 与 `dist/` 1.8.1 发布产物待补签。
+
+> 17) 隐私与安全收口（v1.8.2，versionCode 26，2026-12-30；临时密钥验证构建，未正式签名）：Android 15 ATD 实测“菜单 → 隐私与安全（敏感模式）”默认 Off；开启后日志写入 `sensitive screen mode enabled`，`dumpsys window windows` 中主窗口出现 `SECURE` 标志；`am force-stop` 后冷启动仍保留 `SECURE` 标志且再次打开对话框显示 On；关闭后日志写入 `sensitive screen mode disabled`、`SECURE` 标志消失且对话框恢复 Off。无头 ATD 的 `screencap` 在开启前后均为黑图，不能据此判断截屏拦截，因此以窗口标志与开关状态为准。旧版原始日志保存代码已删除（源码静态检索无 `DiagLog.export(` 或 `tinyasr-log-` 代码）；诊断包下载/分享回归由完整门禁中的 93 步日志/诊断 UI 冒烟覆盖。完整临时密钥门禁通过：JVM 309、UiText 633、E2E、可复现构建、APK 1,071,903 字节 / `29475e3f…`、Lint 0 error/41 warning、SPDX 67、源码包 177。用户反馈实体真机已安装 1.7 且运行正常、可获取日志；按用户决定暂不进行 adb 连接、推送或直接安装 APK，64 项真机清单继续暂缓。

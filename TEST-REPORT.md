@@ -1,4 +1,54 @@
-# TinyASR Android 构建与验证记录（当前源码 v1.8.1，待正式签名发布）
+# TinyASR Android 构建与验证记录（当前源码 v1.8.2，验证构建）
+
+> **当前节奏（2026-12-30 用户决定）**：v2.0 前不提示、不推进正式签名发布；实体真机已安装 1.7 且运行正常、可获取日志，暂不进行 adb 连接、推送或直接安装 APK。以下“待正式签名/待补签/真机待验证”为状态记录，不作为当前待办提醒。
+
+## v1.8.2 隐私与安全收口验证（2026-12-30，临时密钥）
+
+> **状态**：源码版本已升至 **1.8.2（versionCode 26）**，`CHANGELOG.md`/`CHANGELOG_en.md` 与 `PRIVACY.md`/`PRIVACY_en.md` 已同步。完整门禁在源码副本 `%TEMP%\tinyasr-1.8.2-verify` 中用**临时验证密钥**通过（APK **1,071,903 字节** / SHA-256 `29475e3fc116f5b7ff09cd91a177fb6b2289c675df858ecf4481e30a24f2a451`，临时证书指纹 `9e822a3ec84a7f9ff2081a12256f62697c0e106f64c8b5e0cbab8681b11c003f`）。按用户决定，正式签名发布延后至 v2.0 前，本版不生成正式签名 APK 或 `dist/` 的 1.8.2 正式产物；`dist/` 仍保留最近已签名的 v1.7.0。临时验证构建不能覆盖安装正式版。
+
+### 改动范围
+
+- **可选敏感模式（S-09）**：`AppSettings.secureScreen()/setSecureScreen()` 读写本机 `settings` SharedPreferences 的 `secure_screen`（默认 `false`）。`MainActivity.onCreate()` 在 `setContentView` 前、`onResume()` 在恢复时调用 `applySecureScreenFlag()`：开启后 `Window.addFlags(FLAG_SECURE)`，关闭后 `clearFlags`；立即生效并写日志 `sensitive screen mode enabled|disabled`。菜单新增“隐私与安全（敏感模式）”，对话框显示当前状态、说明与切换按钮。无新增权限、不联网；`PRIVACY`/`PRIVACY_en` 同步该偏好。
+- **移除旧版原始日志公共导出（C-08）**：删除无调用方的 `DiagLog.export(Context)` 及其 5 条死文案；不再生成写入公共“下载/TinyASR/”的 `tinyasr-log-*.txt`。保留诊断日志对话框的用户主动“下载”（诊断 ZIP）、“分享”（私有缓存 + 只读 Provider URI）与“复制本页”；`PRIVACY`/`PRIVACY_en` 将旧版日志导出标为历史行为，并说明 v1.8.2 起移除。
+- 页面、WASM、模型清单、权限（7 项）均未改；`CHANGES` 无新增页面修改。
+
+### 完整验证门禁（临时密钥）
+
+在源码副本中执行：`tools\ci.ps1 -CheckRepro -WithLint -SmokeAvd tinyasr_test -Sdk D:\tools\android-sdk -ModelsDir D:\codes\tinyasr\models -UpstreamDir D:\codes\tinyasr`，签名环境为临时验证密钥；因 `check_apk.py` 默认强制正式发布证书指纹，副本中的 `ci.ps1` 仅临时追加 `check_apk.py --cert-sha256 <临时证书指纹>`，仓库脚本未改。退出码 **0**，关键输出（路径随环境变化）：
+
+```text
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+JAVA_TESTS_OK
+E2E_OK
+[CI 4/6] reproducibility: identical across two builds (REPRODUCIBLE_OK)
+APK_CHECK_OK apk=...\TinyASR-Android-1.8.2.apk size=1071903 sha256=29475e3fc116f5b7ff09cd91a177fb6b2289c675df858ecf4481e30a24f2a451 entries=37
+ANDROID_LINT_TESTS_OK passed=35 failed=0
+LINT_OK errors=0 warnings=41 issues=41
+SMOKE_OK package=com.tinyasr.mobile serial=emulator-5554 ui_actions=93
+RELEASE_ARTIFACT_TESTS_OK passed=52
+SPDX_OK files=67 license=GPL-3.0-or-later
+SOURCE_PACKAGE_OK file=dist/TinyASR-Android-1.8.2-source.zip size=5993362 entries=177
+RELEASE_MANIFEST_OK file=dist/TinyASR-Android-1.8.2-release.json size=2109
+CI_OK version=1.8.2 (26) apk=...\TinyASR-Android-1.8.2.apk size=1071903 sha256=29475e3fc116f5b7ff09cd91a177fb6b2289c675df858ecf4481e30a24f2a451 e2e=ok repro=identical release=ok
+```
+
+- JVM **309 项**：`UiTextTest` 41（新增 3 项敏感模式文案与旧日志文案移除断言）、`DownloadProgressTest` 16、`PcmResamplerTest` 9、`ResumePlannerTest` 23、`QuotaPlannerTest` 8、`RecordingNamingTest` 30、`SubtitleTest` 40、`DiagnosticPackTest` 51、`LogFilterTest` 44、`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11。`PATCH_TEST_OK` 页面未改；`UiText` **633 条**（625 中文文案 + 8 标点，`UiText.java` 690 行）。
+- 上述临时副本的源码包/发布清单是在 README、TEST-REPORT 等文档定稿前生成的候选产物；定稿后已在本地 `build/verification/` 重新生成对应 1.8.2 候选源码包与发布清单，并以 `build/verification/TinyASR-Android-1.8.2-release.json` 为准。APK 只使用随包文档（`CHANGELOG`、`PRIVACY` 等已定稿），其哈希不受非随包文档更新影响。
+
+### 敏感模式模拟器实测（Android 15 ATD，API 35，en-US）
+
+- **默认状态**：菜单可见 `Privacy & security (sensitive mode)`；打开后标题 `Privacy & security`，正文 `Sensitive mode (block screenshots and recent-app previews): Off`，按钮 `ENABLE SENSITIVE MODE`。关闭对话框回到主界面时 `dumpsys window windows` 的 `fl=` 行中 `SECURE` 计数为 0。
+- **开启**：点击 `ENABLE SENSITIVE MODE` 后对话框关闭，logcat 记录 `sensitive screen mode enabled`；`dumpsys window windows` 的主窗口 `fl=` 行包含 `SECURE`（`fl=LAYOUT_IN_SCREEN SECURE LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED DRAWS_SYSTEM_BAR_BACKGROUNDS`）。
+- **持久化与冷启动**：`am force-stop com.tinyasr.mobile` 后重新启动，`dumpsys window windows` 仍有 `SECURE`；再次打开“隐私与安全”对话框显示 `Sensitive mode (...): On`。
+- **关闭**：点击 `DISABLE SENSITIVE MODE` 后 logcat 记录 `sensitive screen mode disabled`，`fl=` 行不再含 `SECURE`，再次打开对话框恢复 `: Off`。
+- **限制**：无头 ATD 的 `screencap` 在开启前后都返回黑图（基线截图同样为黑），无法用截图像素证明实际截屏被阻止；因此以 `dumpsys window` 的窗口 `SECURE` 标志与开关持久化作为证据。真实设备上的截屏/录屏/最近任务预览行为、投屏/无障碍兼容性未验证。
+
+### 发现与限制（v1.8.2）
+
+- **无正式签名产物**：按用户决定，正式签名与 `dist/` 1.8.2 产物延后至 v2.0 前，不作为当前待办提醒；最新正式签名发布仍为 1.7.0。
+- **真机**：用户反馈真机已安装 1.7 且运行正常、可获取日志；按用户决定不进行 adb 连接、推送或直接安装 APK，真机 64 项清单继续暂缓。
+- **历史文件**：移除旧版导出不会删除此前已写入公共“下载/TinyASR/”的 `tinyasr-log-*.txt`；隐私政策已注明历史副本由用户自行删除。
+- **台账更新**：C-08、S-09 关闭，§1 审计项由 39/13/0 变为 **41/11/0**（S 9/1/0、C 8/0/0；其余域不变：F 8/3/0、U 5/2/0、O 9/1/0、E 2/4/0）。
 
 ## v1.8.1 验证构建与发布准备（2026-12-30，临时密钥）
 

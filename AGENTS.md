@@ -51,9 +51,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-java-tests.ps1
 python tools\e2e_web_test.py
 python tools\test_android_lint.py
 python tools\android_lint.py --root . --sdk "$env:ANDROID_HOME"
-python tools\check_apk.py --apk dist\TinyASR-Android-1.8.1.apk --root . --version-name 1.8.1 --version-code 25
+python tools\check_apk.py --apk dist\TinyASR-Android-1.8.2.apk --root . --version-name 1.8.2 --version-code 26
 python tools\test_release_artifacts.py
-python tools\release_artifacts.py --root . --upstream ..\tinyasr --version-name 1.8.1 --version-code 25
+python tools\release_artifacts.py --root . --upstream ..\tinyasr --version-name 1.8.2 --version-code 26
 ```
 
 Linux/WSL 主机门禁（跳过需要 SAPI 的 E2E）：
@@ -66,7 +66,8 @@ pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck \
 
 - 模型夹具：`python tools/fetch_ci_models.py --dest <dir>` 按清单固定 revision/大小/SHA-256 下载 4 个 E2E 模型；可用 `--check-only`、`--files`、`--mirror`、`--retries` 调整。模型不进入 APK 或源码包。
 - Lint：`tools/android_lint.py` 用临时 manifest 注入 minSdk 26/targetSdk 35；**Error/Fatal 阻断，Warning 仅报告**。当前基线 0 error / 41 warning；不要为了“清零”而添加掩盖新问题的 baseline。报告写到 `build/lint/lint-results.txt` 与 `.xml`。
-- 当前源码基线（**1.8.1 / versionCode 25**；最近正式签名发布仍为 1.7.0/23）：JVM **306**（新增 `DownloadProgressTest` 16 项、`UiTextTest` 38 项；`LogFilterTest` 44、`DiagnosticPackTest` 51）、UiText **629** 条（621 中文文案 + 8 标点）、Lint 包装器单测 **35**、模型夹具单测 **17**、发布工具单测 **52**、SPDX **67** 个文件、源码包 **177** 条目（v1.7.0 已发布 172；v1.8.1 待补签后重建）、真机清单 **64** 项、`android_smoke.py` **93** 次 UI 操作（Android 15 ATD 通过，未进入默认 CI）。v1.8.1 临时密钥验证构建已通过完整门禁（`CI_OK version=1.8.1 (25) ...`、APK 1,071,903 字节 / `b4d1b123…`），但正式签名 APK 与 `dist/` 1.8.1 发布产物尚未生成；不要写成已签名的发布 APK。修改后以实际输出为准，并同步所有文档中的数字（不要机械照抄本行）。
+- 当前源码基线（**1.8.2 / versionCode 26**；最近正式签名发布仍为 1.7.0/23）：JVM **309**（`UiTextTest` 41、`DownloadProgressTest` 16、`LogFilterTest` 44、`DiagnosticPackTest` 51）、UiText **633** 条（625 中文文案 + 8 标点）、Lint 包装器单测 **35**、模型夹具单测 **17**、发布工具单测 **52**、SPDX **67** 个文件、源码包 **177** 条目（v1.7.0 已发布 172；v1.8.2 尚未正式签名）、真机清单 **64** 项、`android_smoke.py` **93** 次 UI 操作（Android 15 ATD 通过，未进入默认 CI）。v1.8.2 临时密钥验证构建已通过完整门禁（`CI_OK version=1.8.2 (26) ...`、APK 1,071,903 字节 / `29475e3f…`）；正式签名 APK 与 `dist/` 1.8.2 发布产物尚未生成，不要写成已签名的发布 APK。修改后以实际输出为准，并同步所有文档中的数字（不要机械照抄本行）。
+- **当前节奏（2026-12-30 用户决定）**：v2.0 前暂不提示、不推进正式签名发布；实体真机已安装 1.7 且运行正常、可获取日志，暂不进行 adb 连接设备、推送或直接安装 APK。相关任务已暂停，不作为当前待办提醒；后续继续推进不依赖签名或真机的优化项。
 
 ## 4. 修改时必须遵守
 
@@ -93,7 +94,7 @@ pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck \
 
 - 区分四类证据：**本地 Windows**、**WSL/Linux 本地**、**GitHub Actions 托管**、**Android 模拟器/实体真机**。不要在报告里把一种证据写成另一种。
 - `TEST-REPORT.md` 保留历史版本记录，新增版本摘要写在最前；只记录实际运行的命令、退出码与关键输出。未运行的测试、没有的设备、未验证的分支必须明确写出（如“托管 host E2E 因无 SAPI 语音跳过”“macOS 未测”“64 项真机清单待执行”）。
-- `OPTIMIZATION-PLAN.md` 的状态必须与 §1 逐条表格和实际证据一致；更新合计时重新逐域计数，避免加总错误。当前 v1.8.1 台账为 39 完成 / 13 部分 / 0 待办，但以后修改要按实际表格重算。
+- `OPTIMIZATION-PLAN.md` 的状态必须与 §1 逐条表格和实际证据一致；更新合计时重新逐域计数，避免加总错误。当前 v1.8.2 台账为 41 完成 / 11 部分 / 0 待办，但以后修改要按实际表格重算。
 - `DEVICE-VALIDATION.md` 的清单当前为 64 项；新增用户可见行为时增加对应真机项，未在实体设备执行前保持“待验证”，不要改写成通过。
 - 与用户沟通默认使用简体中文；先说明正在做什么、发现了什么，再给结果；结论先行，明确未验证项与下一步。不要声称没有实际验证过的结果。
 
