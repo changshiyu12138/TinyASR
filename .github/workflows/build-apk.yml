@@ -1,0 +1,164 @@
+name: Build APK release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    name: Build and publish TinyASR APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # This repository uses Git SHA-256 objects, so fetch by ref instead of actions/checkout.
+      - name: Checkout (ref-based, retry until commit is visible)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in $(seq 1 10); do
+            if git fetch --depth 1 --no-tags origin "${GITHUB_REF}"; then
+              head="$(git rev-parse FETCH_HEAD)"
+              if [ "$head" = "${GITHUB_SHA}" ]; then
+                git checkout -q --detach FETCH_HEAD
+                echo "CHECKOUT_OK ${head}"
+                exit 0
+              fi
+              echo "Attempt ${attempt}: ref resolves to ${head}, expected ${GITHUB_SHA}"
+            else
+              echo "Attempt ${attempt}: git fetch failed"
+            fi
+            if [ "$attempt" -lt 10 ]; then sleep 10; fi
+          done
+          echo "Could not check out ${GITHUB_SHA}"
+          exit 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Ensure Android SDK 35 platform and build-tools
+        shell: pwsh
+        run: |
+          $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { '' }
+          if (-not $sdk -or -not (Test-Path $sdk)) { throw 'Android SDK not found: ANDROID_HOME/ANDROID_SDK_ROOT is not set to an existing directory' }
+          $jar = Join-Path $sdk 'platforms/android-35/android.jar'
+          $aapt2 = Join-Path $sdk 'build-tools/35.0.0/aapt2'
+          $needed = @()
+          if (-not (Test-Path $jar)) { $needed += 'platforms;android-35' }
+          if (-not (Test-Path $aapt2)) { $needed += 'build-tools;35.0.0' }
+          Write-Host "ANDROID_SDK_ROOT=$sdk needed=$($needed -join ',')"
+          if ($needed.Count -gt 0) {
+            $candidates = @(
+              (Join-Path $sdk 'cmdline-tools/latest/bin/sdkmanager'),
+              (Join-Path $sdk 'cmdline-tools/bin/sdkmanager'),
+              (Join-Path $sdk 'tools/bin/sdkmanager')
+            )
+            $sdkmanager = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $sdkmanager) { $sdkmanager = 'sdkmanager' }
+            & $sdkmanager "--sdk_root=$sdk" @needed
+            if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with exit code $LASTEXITCODE" }
+          }
+          if (-not (Test-Path $jar) -or -not (Test-Path $aapt2)) { throw 'Android SDK 35 platform/build-tools are still missing' }
+
+      - name: Build and verify APK with ephemeral CI key
+        id: build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $ks = Join-Path $env:RUNNER_TEMP 'ci-test.keystore'
+          $pass = 'ci-test-only-not-a-release-key'
+          & keytool -genkeypair -keystore $ks -alias tinyasr -keyalg RSA -keysize 2048 `
+            -validity 10000 -storepass $pass -keypass $pass -dname 'CN=TinyASR CI Build'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $env:TINYASR_KS_PATH = $ks
+          $env:TINYASR_KS_PASS = $pass
+          $env:TINYASR_KEY_ALIAS = 'tinyasr'
+          & pwsh -NoProfile -File build-apk.ps1 -Sdk $env:ANDROID_HOME
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $listing = (& keytool -list -v -keystore $ks -storepass $pass) -join "`n"
+          if ($listing -notmatch 'SHA256:\s*([0-9A-F:]+)') { throw 'Cannot read the CI certificate SHA-256' }
+          $fingerprint = $Matches[1].Replace(':', '').ToLowerInvariant()
+
+          $buildScript = Get-Content -Raw 'build-apk.ps1'
+          if ($buildScript -notmatch "\[string\]\`$VersionName\s*=\s*'([^']+)'") { throw 'Cannot read VersionName' }
+          $versionName = $Matches[1]
+          if ($buildScript -notmatch "\[int\]\`$VersionCode\s*=\s*(\d+)") { throw 'Cannot read VersionCode' }
+          $versionCode = [int]$Matches[1]
+          $apk = Join-Path (Join-Path $PWD 'dist') ("TinyASR-Android-{0}.apk" -f $versionName)
+          & python tools/check_apk.py --apk $apk --root $PWD --sdk $env:ANDROID_HOME `
+            --version-name $versionName --version-code $versionCode --cert-sha256 $fingerprint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $hash = (Get-FileHash $apk -Algorithm SHA256).Hash.ToLower()
+          $sums = Join-Path $PWD 'dist/SHA256SUMS.txt'
+          "{0}  {1}" -f $hash, (Split-Path -Leaf $apk) | Set-Content -Path $sums -Encoding ascii
+
+          "version_name=$versionName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "version_code=$versionCode" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "apk_path=$apk" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "cert_sha256=$fingerprint" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinyASR-Android-${{ steps.build.outputs.version_name }}-build-${{ github.run_number }}
+          path: |
+            ${{ steps.build.outputs.apk_path }}
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version_name }}
+          VERSION_CODE: ${{ steps.build.outputs.version_code }}
+          SHA256: ${{ steps.build.outputs.sha256 }}
+          CERT_SHA256: ${{ steps.build.outputs.cert_sha256 }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          notes="$(cat <<EOF
+          TinyASR ${VERSION} (versionCode ${VERSION_CODE}) 自动构建。
+
+          - 构建提交：${GITHUB_SHA}
+          - 构建运行：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          - APK SHA-256：${SHA256}
+          - 签名证书 SHA-256：${CERT_SHA256}
+          - 系统要求：Android 8.0+
+
+          注意：上游未公开正式发布签名密钥；本安装包由 GitHub Actions 使用临时 CI 密钥签名，仅用于测试与体验，不能覆盖安装上游正式签名版本，也不能保证后续不同构建之间可覆盖升级。首次安装前请先卸载旧版本。
+          EOF
+          )"
+          gh release create "$tag" \
+            "dist/TinyASR-Android-${VERSION}.apk" \
+            "dist/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "TinyASR ${VERSION} (自动构建 #${GITHUB_RUN_NUMBER})" \
+            --notes "$notes" \
+            --latest
