@@ -104,5 +104,5 @@ pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck \
 - `build-apk.ps1` 每次都会清理并重建 `build/` 并同步 `assets/licenses/`；不要在 `build/` 里保存要提交的内容。
 - 生成物不要手改：`app/src/main/assets/web/index*.html`、`UiText.java`、`app/src/main/assets/licenses/*`（由构建同步）、`dist/*`（由门禁生成）。改源文件/根目录文档后再生成。
 - 测试、文档或发布脚本的改动可能改变 SPDX 文件数、源码包条目数、发布清单哈希；不要把“看起来只是文档”当成无影响，要按发布流程验证。
-- 托管 CI 在 Checkout 阶段报 `couldn't find remote ref <sha>`（多个作业同时失败）时，先确认远端 `main` 已包含该提交（`git ls-remote` 或 GitHub API）。这通常是推送后提交/Actions 事件可见性的短暂时序问题。工作流已对首次 Checkout 失败做 60 秒等待 + 两次重试；若自动重试后仍失败，再确认远端正向并重新运行或再推送触发，不要盲目改动 checkout 配置。判断前先读失败作业的 check-run annotations，而不是只看“exit code 128”。
+- 托管 CI 使用内联的 `git fetch origin $GITHUB_REF` 重试循环（最多 10 次、每次间隔 20 秒，并校验 `FETCH_HEAD` 等于 `GITHUB_SHA`），而不是 `actions/checkout` 默认按提交 SHA 拉取：本仓库在 push 事件中按 SHA 拉取会报 `couldn't find remote ref <sha>`，按分支/PR ref 拉取可避免。不要把它改回裸 SHA fetch；若 Checkout 失败，先确认远端 `main` 已指向该提交并读取失败作业的 check-run annotations，而不是只看“exit code 128”。
 - 端到端测试包含真实 WASM、虚拟麦克风与模型夹具；模拟器冒烟依赖 AVD/硬件加速，且在未提供 `-SmokeAvd` 时不会运行。不要用“E2E 通过”替代真机验证。
