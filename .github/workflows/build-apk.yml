@@ -77,24 +77,38 @@ jobs:
           }
           if (-not (Test-Path $jar) -or -not (Test-Path $aapt2)) { throw 'Android SDK 35 platform/build-tools are still missing' }
 
-      - name: Build and verify APK with ephemeral CI key
+      - name: Restore CI signing keystore
+        shell: bash
+        env:
+          TINYASR_KS_BASE64: ${{ secrets.TINYASR_KS_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TINYASR_KS_BASE64}" ]; then
+            echo "Missing repository secret TINYASR_KS_BASE64"
+            exit 1
+          fi
+          ks="${RUNNER_TEMP}/tinyasr-release.p12"
+          printf '%s' "${TINYASR_KS_BASE64}" | base64 -d > "${ks}"
+          echo "TINYASR_KS_PATH=${ks}" >> "${GITHUB_ENV}"
+          echo "TINYASR_KEY_ALIAS=tinyasr" >> "${GITHUB_ENV}"
+
+      - name: Build and verify APK with repository CI key
         id: build
         shell: pwsh
+        env:
+          TINYASR_KS_PASS: ${{ secrets.TINYASR_KS_PASS }}
         run: |
           $ErrorActionPreference = 'Continue'
-          $ks = Join-Path $env:RUNNER_TEMP 'ci-test.keystore'
-          $pass = 'ci-test-only-not-a-release-key'
-          & keytool -genkeypair -keystore $ks -alias tinyasr -keyalg RSA -keysize 2048 `
-            -validity 10000 -storepass $pass -keypass $pass -dname 'CN=TinyASR CI Build'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $env:TINYASR_KS_PATH = $ks
-          $env:TINYASR_KS_PASS = $pass
-          $env:TINYASR_KEY_ALIAS = 'tinyasr'
+          if ([string]::IsNullOrWhiteSpace($env:TINYASR_KS_PATH) -or -not (Test-Path $env:TINYASR_KS_PATH)) {
+            throw 'Signing keystore was not restored'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TINYASR_KS_PASS)) {
+            throw 'Missing repository secret TINYASR_KS_PASS'
+          }
           & pwsh -NoProfile -File build-apk.ps1 -Sdk $env:ANDROID_HOME
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $listing = (& keytool -list -v -keystore $ks -storepass $pass) -join "`n"
+          $listing = (& keytool -list -v -keystore $env:TINYASR_KS_PATH -storepass $env:TINYASR_KS_PASS) -join "`n"
           if ($listing -notmatch 'SHA256:\s*([0-9A-F:]+)') { throw 'Cannot read the CI certificate SHA-256' }
           $fingerprint = $Matches[1].Replace(':', '').ToLowerInvariant()
 
@@ -151,7 +165,7 @@ jobs:
           - 签名证书 SHA-256：${CERT_SHA256}
           - 系统要求：Android 8.0+
 
-          注意：上游未公开正式发布签名密钥；本安装包由 GitHub Actions 使用临时 CI 密钥签名，仅用于测试与体验，不能覆盖安装上游正式签名版本，也不能保证后续不同构建之间可覆盖升级。首次安装前请先卸载旧版本。
+          注意：上游未公开正式发布签名密钥；本安装包由本仓库保存在 GitHub Secrets 中的 CI 自签名密钥签名（非上游正式发布密钥），仅用于测试与体验，不能覆盖安装上游正式签名版本。后续本仓库构建使用同一签名密钥，通常可直接覆盖升级；首次安装前请先卸载不同签名的旧版本。
           EOF
           )"
           gh release create "$tag" \
