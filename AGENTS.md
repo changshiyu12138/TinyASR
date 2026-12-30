@@ -104,5 +104,6 @@ pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck \
 - `build-apk.ps1` 每次都会清理并重建 `build/` 并同步 `assets/licenses/`；不要在 `build/` 里保存要提交的内容。
 - 生成物不要手改：`app/src/main/assets/web/index*.html`、`UiText.java`、`app/src/main/assets/licenses/*`（由构建同步）、`dist/*`（由门禁生成）。改源文件/根目录文档后再生成。
 - 测试、文档或发布脚本的改动可能改变 SPDX 文件数、源码包条目数、发布清单哈希；不要把“看起来只是文档”当成无影响，要按发布流程验证。
+- Windows runner 的 Python 输出在被重定向时默认使用 cp1252；CI 工作流在顶层设置了 `PYTHONUTF8=1` 与 `PYTHONIOENCODING=utf-8`，因为 `test_web_patch.py` 会打印中文标记名。不要移除这两个环境变量，否则 Windows 作业会以 `UnicodeEncodeError` 失败。
 - **本仓库是 Git SHA-256 对象格式**（commit 为 64 位十六进制）。`actions/checkout@v4` 在 push 事件中按提交 SHA 拉取会失败（`couldn't find remote ref <sha>`），所以托管 CI 使用内联的 `git init --object-format=sha256` + `git fetch origin $GITHUB_REF` 重试循环（最多 10 次、每次间隔 20 秒，并校验 `FETCH_HEAD` 等于 `GITHUB_SHA`）。不要改回默认 SHA-1 的 `git init`（会报 `mismatched algorithms: client sha1; server sha256`）或裸 SHA fetch；新建临时仓库/克隆脚本也要显式使用 SHA-256 对象格式。若 Checkout 失败，读取失败作业的 check-run annotations 定位。
 - 端到端测试包含真实 WASM、虚拟麦克风与模型夹具；模拟器冒烟依赖 AVD/硬件加速，且在未提供 `-SmokeAvd` 时不会运行。不要用“E2E 通过”替代真机验证。

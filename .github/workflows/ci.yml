@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Windows runners default redirected Python output to cp1252; the web-patch contract prints
+  # Chinese marker names, so force UTF-8 for every Python process in CI.
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: 'utf-8'
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
