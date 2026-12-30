@@ -8,8 +8,8 @@
     },
     "sourcePackage": {
       "file": "dist/TinyASR-Android-1.7.0-source.zip",
-      "sha256": "210466e9184c48315bd292831cd3b7c1c47ce714a64cdc45475af025fff53ff8",
-      "size": 5938832
+      "sha256": "bf292098293f7355a7f8586884c34ae1b6820210034734dfb6997f1d9bc959c6",
+      "size": 5939104
     }
   },
   "license": {

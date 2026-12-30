@@ -34,6 +34,30 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
+        uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Wait for pushed commit visibility
+        if: steps.checkout.outcome != 'success'
+        shell: pwsh
+        run: |
+          Write-Host '::warning title=Checkout retry::First checkout failed; waiting 60s for the pushed commit to become visible to Actions.'
+          Start-Sleep -Seconds 60
+
+      - name: Checkout (retry 1)
+        id: checkout_retry1
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Wait before final checkout retry
+        if: steps.checkout.outcome != 'success' && steps.checkout_retry1.outcome != 'success'
+        shell: pwsh
+        run: Start-Sleep -Seconds 60
+
+      - name: Checkout (retry 2)
+        if: steps.checkout.outcome != 'success' && steps.checkout_retry1.outcome != 'success'
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -133,6 +157,30 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
+        id: checkout
+        uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Wait for pushed commit visibility
+        if: steps.checkout.outcome != 'success'
+        shell: pwsh
+        run: |
+          Write-Host '::warning title=Checkout retry::First checkout failed; waiting 60s for the pushed commit to become visible to Actions.'
+          Start-Sleep -Seconds 60
+
+      - name: Checkout (retry 1)
+        id: checkout_retry1
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Wait before final checkout retry
+        if: steps.checkout.outcome != 'success' && steps.checkout_retry1.outcome != 'success'
+        shell: pwsh
+        run: Start-Sleep -Seconds 60
+
+      - name: Checkout (retry 2)
+        if: steps.checkout.outcome != 'success' && steps.checkout_retry1.outcome != 'success'
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
