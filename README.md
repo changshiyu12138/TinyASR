@@ -2,7 +2,7 @@
 
 **把 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) 的开源语音识别引擎装进 Android：离线语音转写、自动语种检测、模型按需下载、界面语言自动检测（简体中文 / English），长录音更稳（v1.6.6 修复连续语音只出草稿不提交），支持诊断日志搜索/筛选、下载与分享诊断包（可选脱敏），自动检测优先，并提供结构化阶段日志、完整英文文档，可复现源码包与发布清单（v1.6.7）、更可靠的诊断日志保存与检索（v1.6.8）、离线模型包导入与 WebView 启动前能力预检（v1.6.9），以及 GitHub Actions 托管 CI、跨平台构建与 Android Lint 工程加固（v1.7.0）。**
 
-![version](https://img.shields.io/badge/version-1.7.0-2f6feb)
+![version](https://img.shields.io/badge/version-1.8.0-2f6feb)
 [![CI](https://github.com/rickqi/TinyASR/actions/workflows/ci.yml/badge.svg)](https://github.com/rickqi/TinyASR/actions/workflows/ci.yml)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
 ![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
@@ -70,10 +70,16 @@
 - **日志保存与检索修复（v1.6.8）**：`tinyasr.log` 单段上限提高到 2 MiB，保留当前段与上一滚动段，查看/搜索/导出时合并读取（`events.jsonl` 同样合并 `events.old.jsonl`），长录音滚动后不再丢前半段；页面引擎/启动/模型下载错误改记为 `ERROR`，搜索提示改为实际存在的 `tag:page-status / level:error`；日志搜索改用可复用索引在后台执行（150 ms 防抖），新增“刷新”按钮；导出/清空后保持搜索筛选一致，清空增加二次确认，复制失败有提示与日志；对话框打开/关闭、刷新、筛选、复制、清空等操作写入日志摘要（不记录搜索原文）；每进程只记一次 `app process start`，并用 `clean exit marker`、`onTrimMemory`/`onLowMemory` 辅助区分正常退出、强停/系统杀进程或异常退出。
 - **离线模型导入、WebView 启动预检与模拟器冒烟（v1.6.9）**：“下载与缓存”新增“导入离线模型”，可通过系统文件选择器选择一个或多个官方 `.gz` 文件或 ZIP；逐文件按内置清单校验精确大小与 SHA-256 后进入同一私有缓存（校验失败/未知文件/路径穿越/重复/超限/空间或限额不足不留残留），导入期间拒绝下载/删除/清空，已有有效缓存跳过，损坏缓存仅在成功后替换。启动主页面之前先用本地 `capability.html` 检查 WebAssembly、Worker、fetch、Blob、AudioWorklet 等必需能力；缺失或超时显示“重试 / 打开 WebView 设置 / 退出应用”指引，不加载主页面也不授予 JS 桥信任。新增 `tools/android_smoke.py` 与 `ci.ps1 -SmokeAvd`（可选，不改变默认六步），自动验证安装/启动/预检/主页面/诊断对话框与干净退出；无新增权限，页面/WASM/模型清单未变。
 - **工程加固：托管 CI、跨平台构建与 Android Lint（v1.7.0）**：新增 `.github/workflows/ci.yml`（Windows/Ubuntu 主机门禁与 Ubuntu 临时密钥 APK 冒烟）；新增按清单固定 revision、大小与 SHA-256 的模型夹具下载器、无 Gradle 的 Android Lint 包装器（`ci.ps1 -WithLint`，Error/Fatal 阻断、Warning 报告；当前 **0 error / 41 warning**）及 35+17 项 Python 单测。构建与门禁脚本支持 Windows PowerShell 5.1 与 PowerShell 7，Linux 已实测主机门禁与临时密钥 APK 构建；应用 Java 行为、页面、WASM、模型清单与权限未改，`-WithLint` 仍为可选，默认六步不变。
+- **日志与诊断包 UI 缓存、分页与验证（v1.8.0）**：诊断日志改为增量缓存（正常追加只读新增尾部），日志区每页 100 条并提供“上一页 / 下一页”与页码指示，默认最新页；搜索回到第 1 页、清空搜索恢复最新页，刷新复用缓存；复制按钮改为“复制本页”。修复脱敏诊断包仍泄漏相对路径/文件名以及 Structured events/`events.jsonl` 未脱敏的问题。`tools/android_smoke.py` 扩展为 **93 次 UI 操作**，在 Android 15 ATD 上验证日志/诊断全部按钮、导出的 4 条目 ZIP、脱敏结果、剪贴板粘贴、清空后的日志内容与干净退出。版本号、`CHANGELOG`/`CHANGES` 与源码已升至 1.8.0（versionCode 24）；临时密钥验证构建 **1,063,711 字节 / `ed95ced5…`** 已通过完整门禁，但正式签名 APK 与 `dist/` 1.8.0 发布产物待补签。详见 [TEST-REPORT.md](TEST-REPORT.md) 顶部“v1.8.0 验证构建与发布准备”。
+
 
 ## 下载与安装
 
-### 当前版本：1.7.0（versionCode 23）
+### 待补签发布：1.8.0（versionCode 24）
+
+> 1.8.0 的版本号、`CHANGELOG`/`CHANGES`、源码与完整门禁验证已完成（临时密钥验证构建见 [TEST-REPORT.md](TEST-REPORT.md) 顶部）。**正式签名 APK、源码包与发布清单待原发布密钥口令补齐后生成**，因此下面仍列出最近已签名的 1.7.0 安装包。临时验证构建使用不同签发证书，不能覆盖安装 1.7.0。
+
+### 最近已签名发布：1.7.0（versionCode 23）
 
 | 项目 | 内容 |
 |---|---|
@@ -91,6 +97,8 @@
 4. 首次使用某种语言时将下载对应语言包；下载完成后即可离线使用。
 
 > 本版本新增（1.7.0）：工程与自动化加固——GitHub Actions 托管 CI（Windows/Ubuntu 主机门禁、Ubuntu 临时密钥 APK 冒烟）、跨平台构建/门禁脚本、无 Gradle 的 Android Lint（`ci.ps1 -WithLint`，当前 **0 error / 41 warning**）与固定校验的 CI 模型夹具下载器。应用功能与 v1.6.9 相同：离线模型导入、WebView 启动前能力预检与模拟器冒烟继续保留；JVM 仍为 **271 项**，`UiText` 仍为 579 条，发布工具单测 52 项，SPDX 62 个源码文件；页面、WASM、模型清单与 7 项权限未改。完整历史见 [CHANGELOG.md](CHANGELOG.md)，英文版见 [CHANGELOG_en.md](CHANGELOG_en.md)。
+
+> **v1.8.0 待正式签名发布（2026-12-30）**：源码版本已升至 **1.8.0（versionCode 24）**，`CHANGELOG`/`CHANGES` 与验证文档已同步；新增日志增量缓存、每页 100 条分页与“复制本页”、脱敏导出修复（相对路径/事件流）及 93 次 UI 操作冒烟验证。JVM 285、UiText 583、Lint 0 error/41 warning；临时密钥验证构建通过完整门禁（`CI_OK version=1.8.0 (24) e2e=ok repro=identical release=ok`，APK **1,063,711 字节 / `ed95ced5…`**，临时证书指纹 `4e9bbfae…1721`，不可覆盖安装正式版）。正式签名 APK 与 `dist/` 1.8.0 发布产物待补签，当前可安装的正式包仍为 1.7.0。详见 [TEST-REPORT.md](TEST-REPORT.md) 顶部。
 
 ## 快速上手
 

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 TinyASR Android contributors
-"""First emulator smoke for TinyASR Android (v1.6.9, E-01).
+"""Emulator smoke for TinyASR Android (v1.6.9, E-01; log/diagnostics UI expanded in v1.8.0).
 
 Covers the native shell without network or model downloads:
   install/replace -> clear data -> cold start -> WebView capability preflight -> main page ->
-  skip onboarding -> open menu -> open diagnostic log -> verify hint/Refresh -> close -> clean exit.
+  skip onboarding -> open diagnostic log -> verify hint, paging, search, cached refresh, copy,
+  diagnostic download (cancel, unredacted, redacted, after clear), diagnostic share (cancel,
+  redacted and chooser), about, clear (cancel + confirm), close -> paste copied page into the
+  edit dialog to prove clipboard contents -> clean exit.
 
 It intentionally leaves transcription/download UI automation to Chrome E2E and manual device checks.
 Requires only Python 3 stdlib, adb and (when --avd is used) the Android emulator.
@@ -15,6 +18,8 @@ Examples:
   python tools/android_smoke.py --apk dist/TinyASR-Android-1.6.9.apk --serial emulator-5554 --sdk D:\\tools\\android-sdk
 """
 import argparse
+import io
+import json
 import os
 import re
 import shutil
@@ -23,6 +28,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 PACKAGE = "com.tinyasr.mobile"
@@ -205,6 +211,8 @@ class Smoke:
                             "rid": n.attrib.get("resource-id", ""),
                             "bounds": n.attrib.get("bounds", ""),
                             "cls": n.attrib.get("class", ""),
+                            "enabled": n.attrib.get("enabled", ""),
+                            "checked": n.attrib.get("checked", ""),
                         })
                     return nodes
             time.sleep(0.7)
@@ -241,6 +249,191 @@ class Smoke:
         sample = "; ".join(sorted({n["text"] or n["desc"] for n in last if n["text"] or n["desc"]})[:14])
         raise RuntimeError("timed out waiting for %s (visible=%s)" % (label, sample[:500]))
 
+    def wait_nodes(self, predicate, timeout, label):
+        deadline = time.time() + timeout
+        last = []
+        while time.time() < deadline:
+            last = self.dump_ui()
+            if predicate(last):
+                return last
+            time.sleep(0.7)
+        sample = "; ".join(sorted({n["text"] or n["desc"] for n in last if n["text"] or n["desc"]})[:18])
+        raise RuntimeError("timed out waiting for %s (visible=%s)" % (label, sample[:700]))
+
+    def find_button(self, nodes, names):
+        wanted = [self.norm(n) for n in names]
+        for n in nodes:
+            if "button" not in (n.get("cls") or "").lower():
+                continue
+            if self.norm(n["text"]) in wanted or self.norm(n["desc"]) in wanted:
+                return n
+        return None
+
+    def wait_button(self, names, timeout, label):
+        node, _ = self.wait_ui(
+            lambda n: "button" in (n.get("cls") or "").lower()
+            and (self.norm(n["text"]) in [self.norm(x) for x in names]
+                 or self.norm(n["desc"]) in [self.norm(x) for x in names]),
+            timeout, label)
+        return node
+
+    def wait_text_node(self, names, timeout, label):
+        wanted = [self.norm(x) for x in names]
+        node, _ = self.wait_ui(lambda n: self.norm(n["text"]) in wanted or self.norm(n["desc"]) in wanted,
+                               timeout, label)
+        return node
+
+    def logcat_tinyasr(self):
+        rc, out = self.adb_cmd("logcat", "-d", "-s", "TinyASR:I", timeout=25)
+        return out
+
+    def log_count(self, pattern):
+        return len(re.findall(pattern, self.logcat_tinyasr()))
+
+    def wait_log_count(self, pattern, previous, timeout, label):
+        deadline = time.time() + timeout
+        last = ""
+        while time.time() < deadline:
+            last = self.logcat_tinyasr()
+            if len(re.findall(pattern, last)) > previous:
+                return last
+            time.sleep(0.5)
+        raise RuntimeError("timed out waiting for %s (pattern=%s; tail=%s)" % (label, pattern, last[-700:]))
+
+    def count_from_nodes(self, nodes):
+        for n in nodes:
+            m = re.match(r"^(?:Total|共)\s*(\d+)", (n["text"] or "").strip())
+            if m:
+                return int(m.group(1))
+        return None
+
+    def matched_from_nodes(self, nodes):
+        for n in nodes:
+            m = re.match(r"^(?:Matched|匹配)\s+(\d+)\s*/\s*(\d+)", (n["text"] or "").strip())
+            if m:
+                return int(m.group(1)), int(m.group(2))
+        return None
+
+    def page_from_nodes(self, nodes):
+        for n in nodes:
+            t = (n["text"] or "").strip()
+            m = re.match(r"^(?:Page|第)\s*(\d+)\s*/\s*(\d+)", t)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+        return None
+
+    def log_text_node(self, nodes):
+        timed = [n for n in nodes if re.search(r"\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}", n["text"] or "")]
+        if not timed:
+            return None
+        return max(timed, key=lambda n: len(n["text"]))["text"]
+
+    def wait_page(self, timeout, label, page=None, pages=None):
+        deadline = time.time() + timeout
+        last_nodes = []
+        while time.time() < deadline:
+            last_nodes = self.dump_ui()
+            p = self.page_from_nodes(last_nodes)
+            if p and (page is None or p[0] == page) and (pages is None or p[1] == pages):
+                return p, last_nodes
+            time.sleep(0.5)
+        raise RuntimeError("page condition not met for %s (current=%s)" %
+                           (label, self.page_from_nodes(last_nodes)))
+
+    def hide_ime(self):
+        rc, out = self.adb_cmd("shell", "dumpsys", "input_method", timeout=20)
+        if "mInputShown=true" in out:
+            self.adb_cmd("shell", "input", "keyevent", "4", timeout=20)
+            time.sleep(0.5)
+
+    def adb_read_bytes(self, remote):
+        cmd = [self.adb]
+        if self.serial:
+            cmd += ["-s", self.serial]
+        cmd += ["exec-out", "cat", remote]
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if p.returncode != 0 or not p.stdout:
+            raise RuntimeError("cannot read %s via adb: %s" % (remote, p.stderr.decode("utf-8", "replace")[:300]))
+        return p.stdout
+
+    def diag_files(self):
+        rc, out = self.adb_cmd("shell", "ls", "-1", "/sdcard/Download/TinyASR", timeout=20)
+        if rc != 0:
+            return set()
+        return {line.strip() for line in out.splitlines()
+                if line.strip().startswith("tinyasr-diagnostics-") and line.strip().endswith(".zip")}
+
+    def wait_new_diag_file(self, before, timeout):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            new = self.diag_files() - before
+            if new:
+                return sorted(new)[-1]
+            time.sleep(0.4)
+        raise RuntimeError("no new diagnostic zip in Download/TinyASR; before=%s now=%s" %
+                           (sorted(before), sorted(self.diag_files())))
+
+    def inspect_diag_zip(self, name, data, redacted):
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+        except Exception as e:
+            raise RuntimeError("diagnostic zip %s is unreadable: %s" % (name, e))
+        names = set(z.namelist())
+        expected = {"report.txt", "page-diagnostic.json", "tinyasr.log", "events.jsonl"}
+        if names != expected:
+            raise RuntimeError("diagnostic zip entries mismatch: %s" % sorted(names))
+        report = z.read("report.txt").decode("utf-8")
+        page = z.read("page-diagnostic.json").decode("utf-8")
+        log = z.read("tinyasr.log").decode("utf-8")
+        events = z.read("events.jsonl").decode("utf-8")
+        for marker in ("TinyASR Android diagnostic bundle", "App: ", "Log retention:",
+                       "===== Application log =====", "===== Structured events"):
+            if marker not in report:
+                raise RuntimeError("diagnostic report missing %r" % marker)
+        try:
+            json.loads(page)
+            for line in events.splitlines():
+                if line.strip():
+                    json.loads(line)
+        except Exception as e:
+            raise RuntimeError("diagnostic zip has invalid JSON: %s" % e)
+        if redacted:
+            if "Redaction: enabled" not in report or "Device: <redacted>" not in report \
+                    or "Fingerprint: <redacted>" not in report:
+                raise RuntimeError("redacted report does not mark device fields redacted")
+            for part, text in (("report.txt", report), ("tinyasr.log", log), ("page-diagnostic.json", page),
+                               ("events.jsonl", events)):
+                if "Download/TinyASR" in text or "tinyasr-diagnostics-" in text:
+                    raise RuntimeError("redacted %s leaked a diagnostic path/file name" % part)
+        else:
+            if "Fingerprint: <redacted>" in report or "Redaction: enabled" in report:
+                raise RuntimeError("unredacted diagnostic report unexpectedly has redaction markers")
+        log_cleared = "日志已清空" in log or "Log cleared" in log or "log cleared by user" in log
+        return {"size": len(data), "report_chars": len(report), "log_chars": len(log),
+                "log_cleared": log_cleared, "log_has_app_start": "app process start" in log}
+
+    def open_logs_dialog(self):
+        menu, _ = self.wait_ui(lambda n: n["rid"] == PACKAGE + ":id/btn_logs",
+                               self.args.timeout, "menu button")
+        self.tap(menu)
+        item, _ = self.wait_ui(
+            lambda n: (self.norm(n["text"]).startswith("diagnostic log")
+                       or self.norm(n["text"]).startswith("诊断日志"))
+            and "refresh" not in self.norm(n["text"]) and "刷新" not in self.norm(n["text"]),
+            self.args.timeout, "menu diagnostic entry")
+        self.tap(item)
+        refresh, nodes = self.wait_ui(
+            lambda n: self.norm(n["text"]) in ("refresh", "刷新")
+            or self.norm(n["desc"]) in ("refresh", "刷新"),
+            12, "diagnostic Refresh button")
+        return refresh, nodes
+
+    def wait_log_dialog(self, timeout=12):
+        return self.wait_nodes(
+            lambda ns: self.find_button(ns, ["Refresh", "刷新"]) is not None
+            and self.find_button(ns, ["Close", "关闭"]) is not None,
+            timeout, "diagnostic log dialog")
+
     def tap(self, node):
         m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node["bounds"])
         if not m:
@@ -248,6 +441,139 @@ class Smoke:
         x1, y1, x2, y2 = map(int, m.groups())
         self.adb_cmd("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2), timeout=20)
         self.total += 1
+
+    def find_checkbox(self, nodes):
+        for n in nodes:
+            if "checkbox" in (n.get("cls") or "").lower():
+                return n
+        return None
+
+    def export_diag(self, redacted):
+        nodes = self.wait_log_dialog()
+        before_files = self.diag_files()
+        result_pattern = r"diagnostic export result; redacted=(?:true|false):"
+        before_results = self.log_count(result_pattern)
+        time.sleep(1.1)
+        button = self.find_button(nodes, ["Download", "下载诊断"])
+        if button is None:
+            raise RuntimeError("diagnostic Download button not found")
+        self.tap(button)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["Download diagnostic bundle?", "下载诊断包？"], exact=True) is not None,
+            10, "diagnostic download confirmation")
+        checkbox = self.find_checkbox(nodes)
+        if checkbox is None:
+            raise RuntimeError("diagnostic redaction checkbox not found")
+        if redacted:
+            self.tap(checkbox)
+            self.wait_nodes(
+                lambda ns: (self.find_checkbox(ns) or {}).get("checked") == "true",
+                8, "redaction checkbox checked")
+        elif checkbox.get("checked") == "true":
+            raise RuntimeError("redaction checkbox unexpectedly checked by default")
+        nodes = self.dump_ui()
+        button = self.find_button(nodes, ["Download", "下载"])
+        if button is None:
+            raise RuntimeError("diagnostic download confirmation button not found")
+        self.tap(button)
+        out = self.wait_log_count(result_pattern, before_results, 20, "diagnostic export result")
+        results = re.findall(r"diagnostic export result; redacted=(true|false): (.*)", out)
+        if (results[-1][0] == "true") != redacted:
+            raise RuntimeError("diagnostic export redaction flag mismatch: %s" % (results[-1],))
+        name = self.wait_new_diag_file(before_files, 20)
+        data = self.adb_read_bytes("/sdcard/Download/TinyASR/" + name)
+        info = self.inspect_diag_zip(name, data, redacted)
+        self.log("diagnostic export ok: redacted=%s file=%s size=%d log_chars=%d entries=%d" %
+                 (redacted, name, info["size"], info["log_chars"], 4))
+        self.wait_log_dialog(15)
+        return name, info
+
+    def share_diag(self, redacted):
+        nodes = self.wait_log_dialog()
+        pattern = r"diagnostic share chooser opened:"
+        before_shares = self.log_count(pattern)
+        button = self.find_button(nodes, ["Share", "分享诊断"])
+        if button is None:
+            raise RuntimeError("diagnostic Share button not found")
+        self.tap(button)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["Share diagnostic bundle?", "分享诊断包？"], exact=True) is not None,
+            10, "diagnostic share confirmation")
+        checkbox = self.find_checkbox(nodes)
+        if checkbox is None:
+            raise RuntimeError("diagnostic share redaction checkbox not found")
+        if redacted:
+            self.tap(checkbox)
+            self.wait_nodes(
+                lambda ns: (self.find_checkbox(ns) or {}).get("checked") == "true",
+                8, "share redaction checkbox checked")
+        elif checkbox.get("checked") == "true":
+            raise RuntimeError("share redaction checkbox unexpectedly checked by default")
+        nodes = self.dump_ui()
+        button = self.find_button(nodes, ["Share", "分享"])
+        if button is None:
+            raise RuntimeError("diagnostic share confirmation button not found")
+        self.tap(button)
+        out = self.wait_log_count(pattern, before_shares, 20, "diagnostic share chooser")
+        m = re.findall(
+            r"diagnostic share chooser opened: ([^ ]+) \((\d+) bytes\), redacted=(true|false)", out)
+        if not m or (m[-1][2] == "true") != redacted:
+            raise RuntimeError("diagnostic share redaction/result mismatch: %s" % (m[-1] if m else None,))
+        # The chooser may close immediately on an image without share targets, or stay on top waiting.
+        deadline = time.time() + 15
+        dumpsys = ""
+        chooser_seen = False
+        while time.time() < deadline:
+            rc, dumpsys = self.adb_cmd("shell", "dumpsys", "activity", "activities", timeout=25)
+            if re.search(r"ChooserActivity|ResolverActivity", dumpsys):
+                chooser_seen = True
+                break
+            time.sleep(0.5)
+        if not chooser_seen:
+            raise RuntimeError("diagnostic share did not reach system chooser/resolver")
+        self.log("diagnostic share chooser observed: redacted=%s file=%s bytes=%s" %
+                 (redacted, m[-1][0], m[-1][1]))
+        # If the chooser is still on top, Back dismisses it and returns to our log dialog. If it already
+        # finished (no share targets), the log dialog is still open and Back would close it.
+        nodes = self.dump_ui()
+        if self.find_button(nodes, ["Refresh", "刷新"]) is None:
+            self.adb_cmd("shell", "input", "keyevent", "4", timeout=20)
+        self.wait_log_dialog(15)
+
+    def cancel_diag_download(self):
+        nodes = self.wait_log_dialog()
+        before_files = self.diag_files()
+        before_results = self.log_count(r"diagnostic export result; redacted=(?:true|false):")
+        button = self.find_button(nodes, ["Download", "下载诊断"])
+        self.tap(button)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["Download diagnostic bundle?", "下载诊断包？"], exact=True) is not None,
+            10, "diagnostic download confirmation")
+        button = self.find_button(nodes, ["Cancel", "取消"])
+        if button is None:
+            raise RuntimeError("download confirmation Cancel button not found")
+        self.tap(button)
+        self.wait_log_dialog(12)
+        if self.diag_files() != before_files:
+            raise RuntimeError("diagnostic download Cancel still produced a file")
+        if self.log_count(r"diagnostic export result; redacted=(?:true|false):") != before_results:
+            raise RuntimeError("diagnostic download Cancel still ran an export")
+
+    def cancel_diag_share(self):
+        nodes = self.wait_log_dialog()
+        before_shares = self.log_count(r"diagnostic share chooser opened:")
+        button = self.find_button(nodes, ["Share", "分享诊断"])
+        self.tap(button)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["Share diagnostic bundle?", "分享诊断包？"], exact=True) is not None,
+            10, "diagnostic share confirmation")
+        button = self.find_button(nodes, ["Cancel", "取消"])
+        if button is None:
+            raise RuntimeError("share confirmation Cancel button not found")
+        self.tap(button)
+        self.wait_log_dialog(12)
+        if self.log_count(r"diagnostic share chooser opened:") != before_shares:
+            raise RuntimeError("diagnostic share Cancel still opened a chooser")
 
     def dismiss_dialogs(self, timeout=20):
         """Dismiss the offline preparation warning (Back) and skip the first-run guide."""
@@ -320,31 +646,264 @@ class Smoke:
         time.sleep(1.0)
         self.dismiss_dialogs()
 
-        # Re-query after onboarding; menu button must be tappable.
-        menu, nodes = self.wait_ui(lambda n: n["rid"] == PACKAGE + ":id/btn_logs",
-                                   self.args.timeout, "menu button after onboarding")
-        self.tap(menu)
-        item, nodes = self.wait_ui(
-            lambda n: (self.norm(n["text"]).startswith("diagnostic log") or self.norm(n["text"]).startswith("诊断日志"))
-            and "refresh" not in self.norm(n["text"]) and "刷新" not in self.norm(n["text"]),
-            self.args.timeout, "menu diagnostic entry")
-        self.tap(item)
-
-        # Diagnostic dialog: hint, Refresh and Close are the v1.6.8+ signature.
-        refresh, nodes = self.wait_ui(
-            lambda n: self.norm(n["text"]) in ("refresh", "刷新") or self.norm(n["desc"]) in ("refresh", "刷新"),
-            10, "diagnostic Refresh button")
+        refresh, nodes = self.open_logs_dialog()
+        self.log("diagnostic log dialog opened")
         hint = self.find_text(nodes, ["tag:page-status / level:error"], contains=True)
         if hint is None:
             # The hint may be exposed as a content-desc on some WebView/Android versions.
             joined = " ".join((n["text"] + " " + n["desc"]) for n in nodes)
             if "tag:page-status / level:error" not in joined:
                 raise RuntimeError("diagnostic search hint not found in UI dump")
-        close, nodes = self.wait_ui(
-            lambda n: self.norm(n["text"]) in ("close", "关闭") or self.norm(n["desc"]) in ("close", "关闭"),
-            10, "diagnostic Close button")
+        if self.page_from_nodes(nodes) is None:
+            raise RuntimeError("log page indicator not found")
+
+        # ---- 1. Generate enough entries to exercise paging, then verify Previous/Next + disabled edges ----
+        for _ in range(4):
+            count = self.count_from_nodes(nodes)
+            page = self.page_from_nodes(nodes)
+            if count is not None and count > 100 and page and page[1] >= 2:
+                break
+            refresh = self.find_button(nodes, ["Refresh", "刷新"])
+            if refresh is None:
+                raise RuntimeError("Refresh button missing while growing log")
+            for _ in range(30):
+                self.tap(refresh)
+                time.sleep(0.13)
+            time.sleep(1.3)
+            nodes = self.dump_ui()
+        count = self.count_from_nodes(nodes)
+        page = self.page_from_nodes(nodes)
+        if count is None or count <= 100 or page is None or page[1] < 2:
+            raise RuntimeError("could not grow log beyond one page (count=%s page=%s)" % (count, page))
+        if page[0] != page[1]:
+            raise RuntimeError("log dialog did not open at the newest page: %s" % (page,))
+        self.log("log paging ready: entries=%d page=%s" % (count, page))
+        last_page = page[1]
+        rows_before = self.log_text_node(nodes)
+        prev = self.find_button(nodes, ["Previous page", "上一页"])
+        nxt = self.find_button(nodes, ["Next page", "下一页"])
+        if prev is None or nxt is None:
+            raise RuntimeError("log paging buttons not found")
+        if prev.get("enabled") != "true" or nxt.get("enabled") != "false":
+            raise RuntimeError("paging edge state wrong on newest page: prev=%s next=%s" %
+                               (prev.get("enabled"), nxt.get("enabled")))
+        self.tap(prev)
+        page, nodes = self.wait_page(10, "previous page", page=last_page - 1, pages=last_page)
+        rows_prev = self.log_text_node(nodes)
+        if rows_prev is None or rows_prev == rows_before:
+            raise RuntimeError("Previous page did not change displayed log text")
+        while page[0] > 1:
+            prev = self.find_button(nodes, ["Previous page", "上一页"])
+            if prev is None or prev.get("enabled") != "true":
+                raise RuntimeError("Previous page disabled before first page")
+            self.tap(prev)
+            page, nodes = self.wait_page(10, "earlier page", page=page[0] - 1)
+        prev = self.find_button(nodes, ["Previous page", "上一页"])
+        nxt = self.find_button(nodes, ["Next page", "下一页"])
+        if prev.get("enabled") != "false" or nxt.get("enabled") != "true":
+            raise RuntimeError("paging edge state wrong on first page: prev=%s next=%s" %
+                               (prev.get("enabled"), nxt.get("enabled")))
+        first_rows = self.log_text_node(nodes)
+        self.tap(nxt)
+        page, nodes = self.wait_page(10, "next page", page=2, pages=last_page)
+        if self.log_text_node(nodes) == first_rows and first_rows is not None:
+            raise RuntimeError("Next page did not change displayed log text")
+        while page[0] < page[1]:
+            nxt = self.find_button(nodes, ["Next page", "下一页"])
+            if nxt is None or nxt.get("enabled") != "true":
+                raise RuntimeError("Next page disabled before last page")
+            self.tap(nxt)
+            page, nodes = self.wait_page(10, "later page", page=page[0] + 1)
+        if (self.find_button(nodes, ["Next page", "下一页"]) or {}).get("enabled") != "false":
+            raise RuntimeError("Next page should be disabled on last page")
+        self.log("paging buttons verified: pages=%d back to newest page" % last_page)
+
+        # ---- 2. Search + clear; verify counts and return to newest page ----
+        edit = None
+        for n in nodes:
+            if "edittext" in (n.get("cls") or "").lower():
+                edit = n
+                break
+        if edit is None:
+            raise RuntimeError("log search EditText not found")
+        self.tap(edit)
+        time.sleep(0.3)
+        query = "onboarding"
+        self.adb_cmd("shell", "input", "text", query, timeout=20)
+        self.hide_ime()
+        nodes = self.wait_nodes(
+            lambda ns: self.matched_from_nodes(ns) is not None and (self.page_from_nodes(ns) or (0, 0))[0] == 1,
+            12, "filtered log results")
+        matched = self.matched_from_nodes(nodes)
+        if not matched or matched[0] < 1 or matched[0] >= matched[1]:
+            raise RuntimeError("search filter did not narrow results: %s" % (matched,))
+        filtered_text = self.log_text_node(nodes) or ""
+        if query not in filtered_text.lower():
+            raise RuntimeError("filtered log text does not contain query %r" % query)
+        self.log("search verified: query=%s matched=%d total=%d" % (query, matched[0], matched[1]))
+        # Clear the EditText with DEL so the native empty-query watcher restores tail mode.
+        edit = None
+        for n in nodes:
+            if "edittext" in (n.get("cls") or "").lower():
+                edit = n
+                break
+        if edit is None:
+            raise RuntimeError("search EditText missing after filtering")
+        self.tap(edit)
+        self.adb_cmd("shell", "input", "keyevent", "123", timeout=20)  # MOVE_END
+        self.adb_cmd("shell", "input", "keyevent", *(["67"] * len(query)), timeout=20)
+        self.hide_ime()
+        nodes = self.wait_nodes(
+            lambda ns: self.count_from_nodes(ns) is not None and (self.page_from_nodes(ns) or (0, 0))[0] ==
+            (self.page_from_nodes(ns) or (0, 0))[1] and (self.page_from_nodes(ns) or (0, 0))[1] >= 2,
+            12, "unfiltered newest page after clearing search")
+        self.log("search clear verified: entry count=%d page=%s" %
+                 (self.count_from_nodes(nodes), self.page_from_nodes(nodes)))
+
+        # ---- 3. Cached Refresh: the new snapshot only reads the appended tail ----
+        before_loads = self.log_count(r"diagnostics log loaded;")
+        refresh = self.find_button(nodes, ["Refresh", "刷新"])
+        self.tap(refresh)
+        out = self.wait_log_count(r"diagnostics log loaded;", before_loads, 12, "refresh log reload")
+        loads = re.findall(
+            r"diagnostics log loaded; chars=(\d+), entries=(\d+), readBytes=(\d+), unchanged=(\w+), ms=(\d+)", out)
+        if not loads:
+            raise RuntimeError("diagnostics log loaded did not report cache counters")
+        chars, entries, read_bytes, unchanged, ms = loads[-1]
+        chars, entries, read_bytes = int(chars), int(entries), int(read_bytes)
+        if chars <= 0 or entries <= 100 or read_bytes >= chars:
+            raise RuntimeError("cached refresh did not read only appended bytes: chars=%d entries=%d readBytes=%d" %
+                               (chars, entries, read_bytes))
+        self.log("cached refresh verified: entries=%d chars=%d readBytes=%d unchanged=%s ms=%s" %
+                 (entries, chars, read_bytes, unchanged, ms))
+        nodes = self.wait_log_dialog()
+
+        # ---- 4. Copy current page; later paste into the edit dialog to prove clipboard contents ----
+        before_copies = self.log_count(r"diagnostics copy page;")
+        copy_btn = self.find_button(nodes, ["Copy page", "复制本页"])
+        if copy_btn is None:
+            raise RuntimeError("Copy page button not found")
+        self.tap(copy_btn)
+        out = self.wait_log_count(r"diagnostics copy page;", before_copies, 10, "copy page log")
+        copies = re.findall(
+            r"diagnostics copy page; filtered=(\w+), page=(\d+), chars=(\d+), pageCharsOnly=true", out)
+        if not copies:
+            raise RuntimeError("copy page did not log page-only copy")
+        copy_filtered, copy_page, copy_chars = copies[-1][0], int(copies[-1][1]), int(copies[-1][2])
+        if copy_chars <= 0 or copy_page < 1 or copy_filtered != "false":
+            raise RuntimeError("unexpected copy log: %s" % (copies[-1],))
+        self.log("copy page verified: page=%d chars=%d" % (copy_page, copy_chars))
+        nodes = self.wait_log_dialog()
+
+        # ---- 5. Diagnostic download: Cancel, unredacted, redacted, and post-clear ----
+        self.cancel_diag_download()
+        self.log("diagnostic download Cancel verified: no new file/export")
+        name, info = self.export_diag(False)
+        self.log("unredacted download verified: %s report=%d log=%d" %
+                 (name, info["report_chars"], info["log_chars"]))
+        name, info = self.export_diag(True)
+        self.log("redacted download verified: %s report=%d log=%d" %
+                 (name, info["report_chars"], info["log_chars"]))
+
+        # ---- 6. Diagnostic share: Cancel then redacted confirm and chooser/resolver observation ----
+        self.cancel_diag_share()
+        self.log("diagnostic share Cancel verified: no chooser")
+        self.share_diag(True)
+        self.log("redacted share verified: chooser/resolver reached")
+        nodes = self.wait_log_dialog()
+
+        # ---- 7. About button opens the about dialog and its Close returns to the log dialog ----
+        about = self.find_button(nodes, ["About", "关于"])
+        if about is None:
+            raise RuntimeError("log About button not found")
+        self.tap(about)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["About TinyASR Voice Transcription", "关于 TinyASR 语音转写"],
+                                      exact=True) is not None,
+            10, "about dialog")
+        about_close = self.find_button(nodes, ["Close", "关闭"])
+        if about_close is None:
+            raise RuntimeError("about dialog Close button not found")
+        self.tap(about_close)
+        nodes = self.wait_log_dialog()
+        self.log("about button verified: about dialog opened and closed")
+
+        # ---- 8. Clear: Cancel keeps entries; confirm clears files, UI, and later exported log ----
+        before_clear = self.count_from_nodes(nodes)
+        before_clear_cancel = self.log_count(r"diagnostics clear cancelled")
+        clear = self.find_button(nodes, ["Clear", "清空"])
+        if clear is None:
+            raise RuntimeError("log Clear button not found")
+        self.tap(clear)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["Clear diagnostic log?", "清空诊断日志？"], exact=True) is not None,
+            10, "clear confirmation")
+        cancel = self.find_button(nodes, ["Cancel", "取消"])
+        self.tap(cancel)
+        self.wait_log_count(r"diagnostics clear cancelled", before_clear_cancel, 10, "clear cancel log")
+        nodes = self.wait_log_dialog()
+        if self.log_count(r"log cleared by user") > 0:
+            raise RuntimeError("Clear Cancel still cleared the log")
+        self.log("clear Cancel verified: entries still displayed (%s)" % self.count_from_nodes(nodes))
+        before_clear_confirm = self.log_count(r"log cleared by user")
+        clear = self.find_button(nodes, ["Clear", "清空"])
+        self.tap(clear)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["Clear diagnostic log?", "清空诊断日志？"], exact=True) is not None,
+            10, "second clear confirmation")
+        confirm = self.find_button(nodes, ["Clear", "清空"])
+        self.tap(confirm)
+        self.wait_log_count(r"log cleared by user", before_clear_confirm, 12, "clear confirmed log")
+        nodes = self.wait_nodes(
+            lambda ns: self.count_from_nodes(ns) is not None and self.count_from_nodes(ns) <= 6,
+            12, "cleared log UI")
+        cleared_count = self.count_from_nodes(nodes)
+        cleared_text = self.log_text_node(nodes) or ""
+        if "app process start" in cleared_text:
+            raise RuntimeError("cleared UI still shows pre-clear process start entry")
+        self.log("clear verified in UI: entries=%d (before=%s)" % (cleared_count, before_clear))
+        _name, cleared_info = self.export_diag(False)
+        if cleared_info["log_chars"] >= 2500 or cleared_info["log_has_app_start"] or not cleared_info["log_cleared"]:
+            raise RuntimeError("post-clear diagnostic export still contains old log history: %s" % cleared_info)
+        self.log("clear verified in exported log: log_chars=%d no app-start marker" % cleared_info["log_chars"])
+        nodes = self.wait_log_dialog()
+
+        # ---- 9. Close the log dialog, then paste the copied page into Edit / paste ----
+        close = self.find_button(nodes, ["Close", "关闭"])
         self.tap(close)
-        time.sleep(0.6)
+        nodes = self.wait_nodes(
+            lambda ns: any(n["rid"] == PACKAGE + ":id/btn_edit" for n in ns),
+            self.args.timeout, "main screen after closing diagnostics")
+        edit_btn = next(n for n in nodes if n["rid"] == PACKAGE + ":id/btn_edit")
+        self.tap(edit_btn)
+        nodes = self.wait_nodes(
+            lambda ns: self.find_text(ns, ["Edit / paste text", "编辑 / 粘贴文本"], exact=True) is not None,
+            12, "edit/paste dialog")
+        paste_btn = self.find_button(nodes, ["Paste", "粘贴"])
+        if paste_btn is None:
+            self.hide_ime()
+            nodes = self.dump_ui()
+            paste_btn = self.find_button(nodes, ["Paste", "粘贴"])
+        if paste_btn is None:
+            raise RuntimeError("edit/paste Paste button not found")
+        before_pastes = self.log_count(r"pasted clipboard into editor")
+        self.tap(paste_btn)
+        self.wait_log_count(r"pasted clipboard into editor", before_pastes, 10, "paste into editor")
+        pastes = re.findall(r"pasted clipboard into editor \((\d+) chars\)", self.logcat_tinyasr())
+        if not pastes or int(pastes[-1]) != copy_chars:
+            raise RuntimeError("clipboard paste length %s != copied page length %d" %
+                               (pastes[-1] if pastes else None, copy_chars))
+        self.log("clipboard verified: pasted %d chars equal to copied page" % copy_chars)
+        nodes = self.dump_ui()
+        close_edit = self.find_button(nodes, ["Close", "关闭"])
+        if close_edit is None:
+            self.hide_ime()
+            nodes = self.dump_ui()
+            close_edit = self.find_button(nodes, ["Close", "关闭"])
+        self.tap(close_edit)
+        self.wait_nodes(lambda ns: self.find_button(ns, ["Close", "关闭"]) is None,
+                        10, "edit dialog closed")
+        time.sleep(0.5)
 
         # Exit with Back; verify a clean finishing lifecycle in the app log.
         self.adb_cmd("shell", "input", "keyevent", "4", timeout=20)
@@ -362,10 +921,17 @@ class Smoke:
 
         # Crash scan across the full log buffer captured for this run.
         rc, full_log = self.adb_cmd("logcat", "-d", "-v", "brief", timeout=25)
-        crash = re.search(r"FATAL EXCEPTION|AndroidRuntime:.*(?:FATAL|Process: " + re.escape(PACKAGE) + ")", full_log)
-        if crash:
-            start = max(0, crash.start() - 200)
-            raise RuntimeError("runtime crash found in logcat:\n" + full_log[start:start + 2500])
+        other_crashes = 0
+        for block in full_log.split("FATAL EXCEPTION")[1:]:
+            block = block[:3500]
+            if re.search(r"Process:\s*" + re.escape(PACKAGE) + r"\b", block):
+                raise RuntimeError("runtime crash in " + PACKAGE + " found in logcat:\nFATAL EXCEPTION" + block)
+            other_crashes += 1
+        if other_crashes:
+            # Sharing a diagnostic bundle may make the image's resolver launch a system share target
+            # (seen with com.android.bluetooth on the slim ATD image). It is not our process; record it
+            # explicitly instead of treating it as a TinyASR crash.
+            self.log("ignored %d non-TinyASR FATAL EXCEPTION block(s), e.g. system share target" % other_crashes)
         self.adb_cmd("shell", "rm", "-f", "/sdcard/tinyasr_smoke_ui.xml", timeout=15)
         self.log("clean exit markers observed; no fatal crash in logcat")
         return "SMOKE_OK package=%s serial=%s ui_actions=%d" % (PACKAGE, self.serial, self.total)

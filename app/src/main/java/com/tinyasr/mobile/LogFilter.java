@@ -23,6 +23,9 @@ import java.util.regex.Pattern;
  * {@link #filter(String, String)} entry point is kept as a convenience wrapper.
  */
 final class LogFilter {
+    /** Default number of log entries rendered per page (v1.8.0). */
+    static final int DEFAULT_PAGE_SIZE = 100;
+
     static final class Result {
         final String text;
         final int matched;
@@ -32,6 +35,23 @@ final class LogFilter {
             this.text = text;
             this.matched = matched;
             this.total = total;
+        }
+    }
+
+    /** One page of query results; only this page's text is materialised for the UI. */
+    static final class Page {
+        final String text;
+        final int matched;
+        final int total;
+        final int page;
+        final int pages;
+
+        Page(String text, int matched, int total, int page, int pages) {
+            this.text = text;
+            this.matched = matched;
+            this.total = total;
+            this.page = page;
+            this.pages = pages;
         }
     }
 
@@ -52,6 +72,11 @@ final class LogFilter {
 
         int size() {
             return entries.length;
+        }
+
+        /** Returns one bounded page of entries matching {@code query}. */
+        Page page(String query, int requestedPage, int pageSize) {
+            return LogFilter.page(this, query, requestedPage, pageSize);
         }
     }
 
@@ -75,6 +100,56 @@ final class LogFilter {
 
     private LogFilter() { }
 
+    private static final class Query {
+        final String[] plain;
+        final String[] tags;
+        final String[] levels;
+
+        Query(String raw) {
+            String[] tokens = raw == null ? new String[0] : raw.trim().split("\\s+");
+            List<String> p = new ArrayList<>();
+            List<String> t = new ArrayList<>();
+            List<String> l = new ArrayList<>();
+            for (String tokenRaw : tokens) {
+                if (tokenRaw.isEmpty()) continue;
+                String token = tokenRaw.toLowerCase(Locale.ROOT);
+                if (token.startsWith("tag:") && token.length() > 4) {
+                    t.add(token.substring(4));
+                } else if (token.startsWith("level:") && token.length() > 6) {
+                    l.add(token.substring(6));
+                } else {
+                    p.add(token);
+                }
+            }
+            plain = p.toArray(new String[0]);
+            tags = t.toArray(new String[0]);
+            levels = l.toArray(new String[0]);
+        }
+
+        boolean isEmpty() {
+            return plain.length == 0 && tags.length == 0 && levels.length == 0;
+        }
+
+        boolean matches(Entry e) {
+            if (levels.length > 0) {
+                String level = e.level.toLowerCase(Locale.ROOT);
+                for (String l : levels) {
+                    if (!level.equals(l)) return false;
+                }
+            }
+            if (tags.length > 0) {
+                String tag = e.tag.toLowerCase(Locale.ROOT);
+                for (String t : tags) {
+                    if (!tag.equals(t)) return false;
+                }
+            }
+            for (String p : plain) {
+                if (!e.lower.contains(p)) return false;
+            }
+            return true;
+        }
+    }
+
     /** Parse the log once; the returned index can be queried repeatedly from any thread. */
     static Index index(String log) {
         return new Index(parse(log == null ? "" : log));
@@ -86,52 +161,48 @@ final class LogFilter {
 
     static Result filter(Index index, String query) {
         Entry[] entries = index == null ? NO_ENTRIES : index.entries;
-        String[] tokens = query == null ? new String[0] : query.trim().split("\\s+");
-        List<String> plain = new ArrayList<>();
-        List<String> tags = new ArrayList<>();
-        List<String> levels = new ArrayList<>();
-        for (String raw : tokens) {
-            if (raw.isEmpty()) continue;
-            String token = raw.toLowerCase(Locale.ROOT);
-            if (token.startsWith("tag:") && token.length() > 4) {
-                tags.add(token.substring(4));
-            } else if (token.startsWith("level:") && token.length() > 6) {
-                levels.add(token.substring(6));
-            } else {
-                plain.add(token);
-            }
-        }
-        if (plain.isEmpty() && tags.isEmpty() && levels.isEmpty()) {
+        Query q = new Query(query);
+        if (q.isEmpty()) {
             String all = index == null ? "" : index.allText;
             return new Result(all, entries.length, entries.length);
         }
         StringBuilder out = new StringBuilder();
         int matched = 0;
         for (Entry e : entries) {
-            boolean ok = true;
-            if (!tags.isEmpty()) {
-                String tag = e.tag.toLowerCase(Locale.ROOT);
-                for (String t : tags) {
-                    if (!tag.equals(t)) { ok = false; break; }
-                }
-            }
-            if (ok && !levels.isEmpty()) {
-                String level = e.level.toLowerCase(Locale.ROOT);
-                for (String l : levels) {
-                    if (!level.equals(l)) { ok = false; break; }
-                }
-            }
-            if (ok) {
-                for (String p : plain) {
-                    if (!e.lower.contains(p)) { ok = false; break; }
-                }
-            }
-            if (!ok) continue;
+            if (!q.matches(e)) continue;
             if (matched > 0) out.append('\n');
             out.append(e.text);
             matched++;
         }
         return new Result(out.toString(), matched, entries.length);
+    }
+
+    /**
+     * v1.8.0: paginated filtering. The whole index is scanned (it is already cached), but only the
+     * entries of the requested page are turned into display text, so a multi-megabyte log is never
+     * loaded into the TextView in one go. An out-of-range page is clamped; {@code matched == 0}
+     * yields {@code pages == 0} and an empty page.
+     */
+    static Page page(Index index, String query, int requestedPage, int pageSize) {
+        Entry[] entries = index == null ? NO_ENTRIES : index.entries;
+        int perPage = pageSize > 0 ? pageSize : DEFAULT_PAGE_SIZE;
+        Query q = new Query(query);
+        int[] matched = new int[entries.length];
+        int count = 0;
+        for (int i = 0; i < entries.length; i++) {
+            if (q.isEmpty() || q.matches(entries[i])) matched[count++] = i;
+        }
+        if (count == 0) return new Page("", 0, entries.length, 0, 0);
+        int pages = (count + perPage - 1) / perPage;
+        int page = Math.max(0, Math.min(requestedPage, pages - 1));
+        int from = page * perPage;
+        int to = Math.min(count, from + perPage);
+        StringBuilder out = new StringBuilder();
+        for (int i = from; i < to; i++) {
+            if (i > from) out.append('\n');
+            out.append(entries[matched[i]].text);
+        }
+        return new Page(out.toString(), count, entries.length, page, pages);
     }
 
     private static List<Entry> parse(String log) {

@@ -1,4 +1,70 @@
-# TinyASR Android 构建与验证记录（当前 v1.7.0）
+# TinyASR Android 构建与验证记录（当前源码 v1.8.0，待正式签名发布）
+
+## v1.8.0 验证构建与发布准备（2026-12-30，临时密钥）
+
+> **状态**：源码版本已升至 **1.8.0（versionCode 24）**，`CHANGELOG.md`/`CHANGELOG_en.md` 与 `CHANGES.md`/`CHANGES_en.md` 已同步。完整门禁在源码副本中用**临时验证密钥**通过（APK **1,063,711 字节** / SHA-256 `ed95ced56045beaf01c028d764ba17d64c1cce57460433000b7ea7c334c26bc6`，临时证书指纹 `4e9bbfae15e01cc7c06df65c3f1a1ad659fd5b2e889d6628edd1a20a94e41721`）。**正式签名 APK、`dist/` 下的 1.8.0 APK/源码包/发布清单尚未生成**：当前环境未配置原发布密钥口令（`TINYASR_KS_PASS`），而正式发布必须沿用发布证书 `b2f72800…65c7` 才能覆盖升级。`dist/` 目前仍保留最近已签名的 v1.7.0 产物；临时验证构建不可覆盖安装正式版。
+
+### 改动范围
+
+- `DiagLog.snapshot()`：日志快照缓存（合并当前段与旧段）并在文件正常追加时只读取新增尾部字节、复用已解析的 `LogFilter.Index`；轮转、截断、清空或外部改写时全量重建；导出/报告复用同一缓存。清空会在文件锁内使缓存失效。
+- `LogFilter.Index.page()` / `LogFilter.page()`：按条目分页，只构造当前页的显示文本（默认每页 100 条）；先统计匹配数并给出页码/总页数，越界页码自动夹紧，无匹配时页数为 0。
+- `MainActivity.showLogsDialog()`：日志区改为分页显示，新增“上一页 / 下一页”和页码指示；默认停留在最新页，向上翻页后可返回最新页；搜索条件变化时回到第 1 页，清空搜索后恢复最新页；刷新沿用当前页模式。新增“复制本页”（仅复制当前页文本）。窗口内不再一次性把全部匹配日志灌入 `TextView`。
+- `DiagnosticRedactor`：修复脱敏导出仍保留相对路径/文件名（如 `Download/TinyASR/tinyasr-diagnostics-….zip`、`cache/diagnostics/…zip`）的问题；`report.txt` 中的 Structured events 与 `events.jsonl` 在脱敏导出时同样应用脱敏。模型缓存文件名（如 `en-ru-uk.tzf.gz`）按既有诊断约定保留。
+- `tools/android_smoke.py`：从 4 次 UI 操作扩展到 **93 次**（见下表），并校验导出的 ZIP 内容、脱敏结果、剪贴板粘贴一致性与清空后日志实际内容；崩溃扫描只把 `com.tinyasr.mobile` 进程的 `FATAL EXCEPTION` 计为失败，显式记录系统进程崩溃（本次为 `com.android.bluetooth` 在系统分享目标上的崩溃，非本应用）。
+- 版本与随包文档：`build-apk.ps1` 默认版本升至 1.8.0/24；`CHANGELOG`/`CHANGES` 中英文新增 1.8.0 条目。`tinyasr/` 上游文件、生成的 `index.html`/`index_en.html`、WASM、模型清单与 7 项权限均未改。
+
+### 完整验证门禁（临时密钥，2026-12-30）
+
+在源码副本 `%TEMP%\tinyasr-release-verify` 中执行：`tools\ci.ps1 -CheckRepro -WithLint -SmokeAvd tinyasr_test -Sdk D:\tools\android-sdk -ModelsDir D:\codes\tinyasr\models -UpstreamDir D:\codes\tinyasr`，签名环境为临时验证密钥；因 `check_apk.py` 默认强制正式发布证书指纹，副本中的 `ci.ps1` 仅临时追加 `check_apk.py --cert-sha256 <临时证书指纹>`，未改动仓库脚本。退出码 **0**，关键输出（路径随环境变化）：
+
+```text
+PATCH_TEST_OK page_sha256=d244edd66de52f939efa20d281477f19d24606e9319cd648dd26ace6682b30d2 bytes=108508 en_page_sha256=f8630f8887c3fb6d38bb30bc4499b3e4a584b1e0bad869723d80f20795bc328a en_bytes=108188
+JAVA_TESTS_OK
+E2E_OK
+[CI 4/6] reproducibility: identical across two builds (REPRODUCIBLE_OK)
+APK_CHECK_OK apk=...\TinyASR-Android-1.8.0.apk size=1063711 sha256=ed95ced56045beaf01c028d764ba17d64c1cce57460433000b7ea7c334c26bc6 entries=37
+ANDROID_LINT_TESTS_OK passed=35 failed=0
+LINT_OK errors=0 warnings=41 issues=41
+SMOKE_OK package=com.tinyasr.mobile serial=emulator-5554 ui_actions=93
+RELEASE_ARTIFACT_TESTS_OK passed=52
+SPDX_OK files=62 license=GPL-3.0-or-later
+SOURCE_PACKAGE_OK file=dist/TinyASR-Android-1.8.0-source.zip size=5964875 sha256=b608ed989b66ea93187bb5e4667d5b9430388692c7358013e577af78a75ac716 entries=172
+RELEASE_MANIFEST_OK file=dist/TinyASR-Android-1.8.0-release.json size=2109 sha256=bb26dc28dddf7a1122101af7ae4170a9786eb78ea65e238339e866f48a37a10f
+CI_OK version=1.8.0 (24) apk=...\TinyASR-Android-1.8.0.apk size=1063711 sha256=ed95ced56045beaf01c028d764ba17d64c1cce57460433000b7ea7c334c26bc6 e2e=ok repro=identical release=ok
+```
+
+- 首次门禁运行时发现 `CHANGELOG_en.md` 的 1.8.0 条目误夹了一处中文“复制本页”，`check_apk.py` 的“打包英文文档无 CJK”检查失败；修正为纯英文后重跑通过。最终英文文档 CJK 为 0。
+- 上述临时副本的源码包/发布清单是在 README、TEST-REPORT 等文档最终定稿前生成的候选产物；放行前已将它们与小改动后的文档再同步生成，正式签名发布时仍需以发布的 `release.json` 为准。
+- 主机另有独立运行：`tools/ci.ps1 -SkipBuild -SkipApkCheck -SkipReleaseArtifacts -SkipE2e -WithLint` 及 `run-java-tests.ps1`/`test_web_patch.py` 均通过；JVM 285 项（`DiagnosticPackTest` 51、`LogFilterTest` 44 等）、UiText 583 条（575 中文文案 + 8 标点）。
+
+### 日志/诊断 UI 实测（Android 15 ATD，临时密钥 APK）
+
+设备/镜像：Android 15 ATD（API 35、WebView 124、1080×1920、en-US）。直接执行 `python tools\android_smoke.py --apk <测试 APK> --serial emulator-5554 --sdk D:\tools\android-sdk --timeout 40` → `SMOKE_OK package=com.tinyasr.mobile serial=emulator-5554 ui_actions=93`；同一脚本也在上述完整门禁的 `-SmokeAvd tinyasr_test` 中通过。
+
+| 日志/诊断 UI 项 | 实测证据 |
+|---|---|
+| 打开日志、搜索提示、分页指示 | 打开后默认最新页；日志 159 条、2 页；`Page 2 / 2 · 100 entries per page`，上一页可用、下一页禁用 |
+| 上一页 / 下一页与边界 | 第 2 页→第 1 页：文本变化且上一页禁用、下一页可用；第 1 页→第 2 页文本再次变化；返回末页后下一页禁用 |
+| 搜索与清空搜索 | 输入 `onboarding` → `Matched 2 / 159`、第 1 页且文本含搜索词；DEL 清空输入→`Total 159 entries`、恢复第 2 页（最新页） |
+| 刷新与缓存命中 | 点刷新→`diagnostics log loaded; chars=15678, entries=162, readBytes=292, unchanged=false`：仅读取新增的 292 字节（相对 15,678 字符总日志），不重读整份日志 |
+| 复制本页 + 剪贴板 | `diagnostics copy page; filtered=false, page=2, chars=5663, pageCharsOnly=true`；关闭日志后在“编辑 / 粘贴文本”点“粘贴”→`pasted clipboard into editor (5663 chars)`，与复制长度一致 |
+| 下载诊断（取消） | 打开确认框（脱敏未勾选）→取消；`Download/TinyASR` 无新 ZIP、无导出结果日志 |
+| 下载诊断（未脱敏） | ZIP **4 条目**（`report.txt`/`page-diagnostic.json`/`tinyasr.log`/`events.jsonl`），`report.txt` 含 `Device:`、`Fingerprint:`、`Log retention:`；页面 JSON 与事件 JSON 可解析 |
+| 下载诊断（脱敏） | 勾选复选框（`checked=true`）→ 导出；`Redaction: enabled`、`Device: <redacted>`、`Fingerprint: <redacted>`；`report.txt`/`tinyasr.log`/`page-diagnostic.json`/`events.jsonl` 均不含 `Download/TinyASR` 或 `tinyasr-diagnostics-`（修复前会泄漏） |
+| 分享诊断（取消） | 取消确认框；无分享 chooser 日志/界面 |
+| 分享诊断（脱敏确认） | 勾选后分享→`diagnostic share chooser opened: tinyasr-diagnostics-share-20261230-180522.zip (7195 bytes), redacted=true`；`dumpsys activity activities` 观察到 `ChooserActivityLauncher` |
+| 关于 | 打开“About TinyASR Voice Transcription”，关闭后回到日志对话框 |
+| 清空（取消） | 取消确认；未出现 `log cleared by user`，原日志仍显示（175 条） |
+| 清空（确认） | 确认后 UI 仅 **2 条**（此前 175 条），不再含 `app process start`；再次导出诊断包，`tinyasr.log` 仅 **359 字符**、包含清空标记且不含 `app process start` |
+| 关闭日志、返回主界面 | 关闭日志后回到主界面，编辑弹窗关闭后 Activity 正常退出：日志含 `MainActivity.onDestroy (finishing=true)` 与 `clean exit marker saved` |
+| 崩溃与系统干扰 | 无 `com.tinyasr.mobile` 的 `FATAL EXCEPTION`；分享 chooser 触发系统 `com.android.bluetooth` 在其自身蓝牙设备选择器上崩溃（ATD 精简镜像，非本应用），冒烟已将其记录为非本应用崩溃并继续验证 |
+
+### 发现与限制
+
+- **发现并修复**：脱敏导出此前只处理绝对路径和部分媒体扩展名，未隐藏相对路径（如 `Download/TinyASR/tinyasr-diagnostics-….zip`）中的文件名；`report.txt` 的 Structured events 与 `events.jsonl` 也未脱敏。现已新增相对路径规则并对事件流应用同一脱敏，`DiagnosticPackTest` 增补断言。
+- **尚未签名发布**：临时验证构建使用临时证书，不能覆盖安装正式版；正式 `dist/TinyASR-Android-1.8.0.apk`、对应 `-source.zip`/`-release.json` 与托管 CI 重验需在提供原发布密钥口令（或由维护者签名）后生成。验证候选产物另存于本地 `build/verification/`（不随 Git 提交）。
+- 模拟器证据仅代表 API 35 ATD，不替代实体真机的 64 项清单；真机仍应在日志相关项中复验分页、复制当前页与脱敏导出。
+- `android_smoke.py` 仍为可选门禁（`ci.ps1 -SmokeAvd`），不进入默认六步 CI 或托管工作流；其时间/长度依赖实际 UI 状态，日志文本中的时间与大小可能随运行变化。
 
 ## v1.7.0 验证摘要（2026-12-30｜托管 CI、跨平台构建与 Android Lint）
 

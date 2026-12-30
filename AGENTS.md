@@ -51,9 +51,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-java-tests.ps1
 python tools\e2e_web_test.py
 python tools\test_android_lint.py
 python tools\android_lint.py --root . --sdk "$env:ANDROID_HOME"
-python tools\check_apk.py --apk dist\TinyASR-Android-1.7.0.apk --root . --version-name 1.7.0 --version-code 23
+python tools\check_apk.py --apk dist\TinyASR-Android-1.8.0.apk --root . --version-name 1.8.0 --version-code 24
 python tools\test_release_artifacts.py
-python tools\release_artifacts.py --root . --upstream ..\tinyasr --version-name 1.7.0 --version-code 23
+python tools\release_artifacts.py --root . --upstream ..\tinyasr --version-name 1.8.0 --version-code 24
 ```
 
 Linux/WSL 主机门禁（跳过需要 SAPI 的 E2E）：
@@ -66,7 +66,7 @@ pwsh -NoProfile -File tools/ci.ps1 -SkipE2e -SkipBuild -SkipApkCheck \
 
 - 模型夹具：`python tools/fetch_ci_models.py --dest <dir>` 按清单固定 revision/大小/SHA-256 下载 4 个 E2E 模型；可用 `--check-only`、`--files`、`--mirror`、`--retries` 调整。模型不进入 APK 或源码包。
 - Lint：`tools/android_lint.py` 用临时 manifest 注入 minSdk 26/targetSdk 35；**Error/Fatal 阻断，Warning 仅报告**。当前基线 0 error / 41 warning；不要为了“清零”而添加掩盖新问题的 baseline。报告写到 `build/lint/lint-results.txt` 与 `.xml`。
-- 当前基线（v1.7.0）：JVM **271**、Lint 包装器单测 **35**、模型夹具单测 **17**、发布工具单测 **52**、SPDX **62** 个文件、源码包 **172** 条目、真机清单 **64** 项。修改后以实际输出为准，并同步所有文档中的数字（不要机械照抄本行）。
+- 当前源码基线（**1.8.0 / versionCode 24**；最近正式签名发布仍为 1.7.0/23）：JVM **285**（`LogFilterTest` 44、`DiagnosticPackTest` 51）、UiText **583** 条、Lint 包装器单测 **35**、模型夹具单测 **17**、发布工具单测 **52**、SPDX **62** 个文件、源码包 **172** 条目（v1.7.0 已发布；v1.8.0 待补签后重建）、真机清单 **64** 项、`android_smoke.py` **93** 次 UI 操作（Android 15 ATD 通过，未进入默认 CI）。v1.8.0 临时密钥验证构建已通过完整门禁（`CI_OK version=1.8.0 (24) ...`），但正式签名 APK 与 `dist/` 1.8.0 发布产物尚未生成；不要写成已签名的发布 APK。修改后以实际输出为准，并同步所有文档中的数字（不要机械照抄本行）。
 
 ## 4. 修改时必须遵守
 

@@ -1,6 +1,22 @@
 # 版本更新日志 / 版本更新信息
 
-当前版本：**1.7.0**（versionCode 23）
+当前版本：**1.8.0**（versionCode 24）
+
+## 1.8.0 — 2026-12-30｜日志缓存与分页、诊断脱敏修复与全 UI 验证
+
+**功能与体验**
+- **日志增量缓存**：`DiagLog.snapshot()` 缓存合并后的当前/旧日志与解析索引；正常追加时只读取新增尾部字节，段轮转、截断、清空或外部改写时全量重建。`readAll()`、诊断报告、下载与分享统一复用该快照，不再每次重读两份日志。
+- **日志分页显示**：日志对话框按每页 100 条分页，只把当前页文本放入 `TextView`；默认显示最新页，新增“上一页 / 下一页”和页码指示，首末页按钮正确禁用；搜索回到第 1 页，清空搜索恢复最新页，刷新沿用当前页模式。
+- **仅复制当前页**：日志对话框的复制按钮改为“复制本页 / Copy page”，只复制当前页文本；冒烟通过“编辑 / 粘贴文本”回读剪贴板验证字符数一致。
+
+**修复**
+- **脱敏诊断包补漏**：`DiagnosticRedactor` 新增相对路径/文件名规则，`Download/TinyASR/tinyasr-diagnostics-….zip`、`cache/diagnostics/…zip` 等整体替换为 `<path>`；脱敏导出同时作用于 `report.txt` 的 Structured events 与 `events.jsonl`。模型缓存诊断文件名（如 `en-ru-uk.tzf.gz`）按既有约定保留。
+
+**验证与兼容**
+- **JVM 与契约**：JVM 断言 **285 项**（`LogFilterTest` 44、`DiagnosticPackTest` 51 等）；`PATCH_TEST_OK`，页面与 97 条 web 替换未改；原生映射 **583 条**（575 条中文文案 + 8 条标点辅助）。
+- **主机门禁**：`JAVA_TESTS_OK`、`PATCH_TEST_OK`、`ANDROID_LINT_TESTS_OK passed=35`、`LINT_OK errors=0 warnings=41`、`CI_OK`。
+- **模拟器验证**：`tools/android_smoke.py` 扩展为 **93 次 UI 操作**，在 Android 15 ATD（API 35、WebView 124、en-US）验证日志分页与边界、搜索/清空、刷新缓存计数、复制本页与剪贴板回读、下载诊断（取消/未脱敏/脱敏 ZIP 4 条目）、分享诊断（取消/脱敏+系统 Chooser）、关于、清空（取消/保留 175 条→确认后 2 条、再次导出日志仅 359 字符且无 `app process start`）、关闭与干净退出；脱敏包的报告/日志/页面/事件均不含 `Download/TinyASR` 或 `tinyasr-diagnostics-`。
+- **兼容性**：版本升至 **1.8.0 / versionCode 24**；应用页面、WASM、模型清单与 7 项权限均未改。真机 64 项清单仍待实体设备执行；完整证据见 `TEST-REPORT.md`。
 
 ## 1.7.0 — 2026-12-30｜工程加固：托管 CI、跨平台构建与 Android Lint
 

@@ -104,7 +104,9 @@ public final class DiagnosticPackTest {
                 + "12-29 20:00:00.010 [INFO] [rec] recording saved: rec-20261229-123456-en-23s.wav (123 bytes)\n"
                 + "12-29 20:00:00.011 [INFO] [rec] export path=/storage/emulated/0/Download/TinyASR/private-notes.zip\n"
                 + "12-29 20:00:00.012 [INFO] [model] model cached and verified: en-ru-uk.tzf.gz (33400935 bytes, sha256 5215…)\n"
-                + "12-29 20:00:00.013 [INFO] [app] TinyASR Android version=1.6.5 (18), package=com.tinyasr.mobile\n";
+                + "12-29 20:00:00.013 [INFO] [app] TinyASR Android version=1.6.5 (18), package=com.tinyasr.mobile\n"
+                + "12-29 20:00:00.014 [INFO] [diag] Diagnostic bundle exported to Download/TinyASR/tinyasr-diagnostics-20261230-175052.zip\n"
+                + "12-29 20:00:00.015 [INFO] [diag] shared cache/diagnostics/tinyasr-diagnostics-share-20261230-175053.zip\n";
         String red = DiagnosticPackBridge.redact(rawLog);
         check("redact device log line", red.contains("[device] manufacturer=<redacted>"));
         check("redact Android keeps release/API", red.contains("[device] Android=15 (API 35)"));
@@ -118,6 +120,9 @@ public final class DiagnosticPackTest {
         check("redact recording file names", red.contains("player opened; file=<file>, segments=4")
                 && red.contains("recording saved: <file> (123 bytes)"));
         check("redact absolute path", red.contains("export path=<path>"));
+        check("redact relative export and share paths", red.contains("Diagnostic bundle exported to <path>")
+                && red.contains("shared <path>") && !red.contains("Download/TinyASR")
+                && !red.contains("tinyasr-diagnostics-"));
         check("redact keeps model cache diagnostics", red.contains("model cached and verified: en-ru-uk.tzf.gz"));
         check("redact keeps app/package lines", red.contains("TinyASR Android version=1.6.5 (18), package=com.tinyasr.mobile"));
         check("redact removes identifiers and user names", !red.contains("Pixel 8") && !red.contains("shiba")

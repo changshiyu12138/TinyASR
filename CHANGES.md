@@ -46,6 +46,7 @@
 
 
 26. **v1.7.0 工程加固（上游页面/WASM/模型清单/权限未改）**：未修改 `tinyasr/` 上游文件、生成的 `index.html`/`index_en.html`、WASM 与模型清单。新增 `.github/workflows/ci.yml`、`tools/android_lint.py`、`tools/fetch_ci_models.py` 及对应 Python 单元测试，并将构建/门禁脚本改为跨平台调用；应用 Java 行为无变化。
+27. **v1.8.0 日志缓存与分页、脱敏修复（上游页面/WASM/模型清单/权限未改）**：`DiagLog` 增加 `snapshot()` 增量缓存（正常追加只读新增尾部，轮转/截断/清空时重建；导出与报告复用）；`LogFilter` 增加分页查询（默认每页 100 条），`MainActivity` 日志对话框改为缓存分页显示、上一页/下一页与页码、搜索/清空分页状态、复制本页；`DiagnosticRedactor` 修复相对路径/文件名脱敏，脱敏导出同时处理报告 Structured events 与 `events.jsonl`。`UiText` 增至 583 条（575 中文文案 + 8 标点），`android_smoke.py` 扩至 93 次 UI 操作并校验导出 ZIP、脱敏、剪贴板与清空结果。`tinyasr/` 上游文件、生成的 `index.html`/`index_en.html`、WASM、模型清单与权限未改。
 
 ## 本应用新增代码的许可
 

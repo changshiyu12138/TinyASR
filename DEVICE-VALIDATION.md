@@ -9,8 +9,8 @@
 
 | 字段 | 值 |
 |---|---|
-| 应用版本 / versionCode | 1.7.0 / 23 |
-| APK SHA-256 | `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（1,059,615 字节；见 `TEST-REPORT.md` §v1.7.0 与最终校验和） |
+| 应用版本 / versionCode | 1.8.0 / 24（待正式签名）；最近正式签名发布 1.7.0 / 23 |
+| APK SHA-256 | 1.8.0 临时密钥验证构建 `ed95ced56045beaf01c028d764ba17d64c1cce57460433000b7ea7c334c26bc6`（1,063,711 字节，不可作为正式覆盖升级包）；最近正式签名 1.7.0 `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（1,059,615 字节；见 `TEST-REPORT.md` §v1.7.0） |
 | 设备型号 / 厂商 | |
 | Android 版本 / API | |
 | WebView 提供方 / 版本 | |
@@ -181,3 +181,4 @@ adb shell run-as com.tinyasr.mobile ls files/recordings   # 仅 debuggable 包�
 > 13) 离线模型导入、WebView 启动预检与模拟器冒烟（v1.6.9）：Android 15 ATD（WebView 124、无网络）已验证 ZIP 导入 4 个文件（约 0.36 秒）、原始文件多选 1 成功/2 失败、60 MiB 限额拒绝、路径穿越 ZIP 拒绝、离线重启后仅命中已导入缓存并完成英文 TTS 转写；预检约 0.17 秒通过，`tools/android_smoke.py` 的 `--avd` 全流程通过。ATD 镜像不含系统文件选择器，导入测试使用仅存在本机的临时测试选择器（不随 APK 发布），真实系统文件选择器/第三方文件来源、旧 WebView 负向对话框、取消/存储不足/下载中互斥以及 150%/200% 字体下的“导入离线模型”按钮与总结对话框仍待实体设备验证。提醒：导入模型不会上传；缓存为应用私有目录，卸载会清除。
 
 > 14) 工程加固（v1.7.0）：本版只新增托管 CI 工作流、跨平台构建/门禁脚本、Android Lint 工具与 CI 模型夹具下载器，未修改应用 Java 行为、页面、WASM、模型清单或权限，因此没有新增真机验证项；请用 1.7.0 或更新 APK 继续执行 64 项清单。首次托管运行（run #9，2026-12-30）已通过 Windows/Ubuntu host 与 Ubuntu apk-smoke 三个作业（Windows host 因 runner 无 Zira+Huihui 语音跳过 E2E；Ubuntu host 按配置跳过 E2E）；WSL Linux 已实测主机门禁与临时密钥 APK 构建（未做 Linux 主机 E2E、macOS 未测），这些不属于真机清单。
+> 15) 日志与诊断包 UI 缓存、分页与验证（v1.8.0，版本号已升至 1.8.0/24，2026-12-30；临时密钥验证构建，待正式签名）：Android 15 ATD（API 35、WebView 124、1080×1920、en-US）使用临时测试密钥 APK 完成 93 次 UI 操作：日志 159 条分 2 页，上一页/下一页与首末页禁用态、搜索 `onboarding` 得 2/159 并清除后恢复最新页、刷新缓存计数 `readBytes=292 < chars=15678`、复制本页 5663 字符并在“编辑 / 粘贴”回读 5663 字符；诊断下载取消无文件、未脱敏/脱敏 ZIP 各 4 条目、脱敏后报告/日志/页面/事件均不含 `Download/TinyASR` 或 `tinyasr-diagnostics-`；分享取消无 Chooser、脱敏确认到达 `ChooserActivityLauncher`；关于可打开关闭；清空取消保留 175 条、确认后 UI 2 条、再导出日志仅 359 字符且无 `app process start`；关闭、返回与 clean exit marker 正常。系统 `com.android.bluetooth` 在作为分享目标时于 ATD 上自身崩溃，非本应用进程。当前发布 APK 仍为 1.7.0；真机请在既有日志项 D-A2/D-A3 中追加复验：分页/边界、仅复制当前页粘贴一致、脱敏诊断包无相对路径/文件名泄漏、清空后导出内容及各按钮的取消/确认分支。1.8.0 版本号、`CHANGELOG`/`CHANGES` 与文档已更新；临时密钥验证构建 1,063,711 字节 / `ed95ced5…` 通过完整门禁（临时证书指纹，不可覆盖正式版）；正式签名 APK 与 `dist/` 1.8.0 发布产物待补签。

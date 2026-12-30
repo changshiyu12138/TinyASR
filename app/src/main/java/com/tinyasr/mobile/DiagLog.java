@@ -27,6 +27,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -78,6 +79,35 @@ final class DiagLog {
     private static int jsWindowCount;
     private static int jsWindowDropped;
 
+    /**
+     * v1.8.0: cached combined log text and parsed index. Normal appends read only the newly written
+     * tail of tinyasr.log; a rotation, truncation, clear or external modification triggers a full
+     * rebuild. All state is guarded by FILE_LOCK.
+     */
+    static final class Snapshot {
+        final String text;
+        final LogFilter.Index index;
+        final boolean unchanged;
+        final long bytesRead;
+
+        Snapshot(String text, LogFilter.Index index, boolean unchanged, long bytesRead) {
+            this.text = text;
+            this.index = index;
+            this.unchanged = unchanged;
+            this.bytesRead = bytesRead;
+        }
+    }
+
+    private static Snapshot cachedSnapshot;
+    private static String cachedOldText = "";
+    private static String cachedCurText = "";
+    private static boolean cachedOldExists;
+    private static boolean cachedCurExists;
+    private static long cachedOldLen = -1L;
+    private static long cachedOldMtime = -1L;
+    private static long cachedCurLen = -1L;
+    private static long cachedCurMtime = -1L;
+
     private DiagLog() { }
 
     static synchronized void init(Context context) {
@@ -102,6 +132,7 @@ final class DiagLog {
                     eventsFile.renameTo(eventsOldFile);
                 }
             } catch (Throwable ignored) { }
+            invalidateCacheLocked();
         }
         startWriter();
         if (firstInProcess) {
@@ -346,22 +377,98 @@ final class DiagLog {
         }
     }
 
-    static String readAll() {
-        if (logFile == null) return t("(诊断日志尚未初始化)");
+    private static void invalidateCacheLocked() {
+        cachedSnapshot = null;
+        cachedOldText = "";
+        cachedCurText = "";
+        cachedOldExists = false;
+        cachedCurExists = false;
+        cachedOldLen = -1L;
+        cachedOldMtime = -1L;
+        cachedCurLen = -1L;
+        cachedCurMtime = -1L;
+    }
+
+    /**
+     * v1.8.0: snapshot of the merged current + previous log for the viewer, copy and diagnostic
+     * exports. Repeated calls reuse the cached parsed index and read at most the appended tail.
+     */
+    static Snapshot snapshot() {
+        if (logFile == null) {
+            return new Snapshot(t("(诊断日志尚未初始化)"), LogFilter.index(""), true, 0L);
+        }
         flushPending(800);
         synchronized (FILE_LOCK) {
             try {
-                boolean any = (oldFile != null && oldFile.exists()) || logFile.exists();
-                if (!any) return t("(暂无日志)");
-                String old = readTextFile(oldFile);
-                String cur = readTextFile(logFile);
-                StringBuilder sb = new StringBuilder(old.length() + cur.length());
-                appendSegment(sb, old);
-                appendSegment(sb, cur);
-                return sanitizeForDisplay(sb.toString());
+                boolean oldExists = oldFile != null && oldFile.isFile();
+                long oldLen = oldExists ? oldFile.length() : 0L;
+                long oldMtime = oldExists ? oldFile.lastModified() : 0L;
+                boolean curExists = logFile.isFile();
+                long curLen = curExists ? logFile.length() : 0L;
+                long curMtime = curExists ? logFile.lastModified() : 0L;
+                if (cachedSnapshot != null
+                        && oldExists == cachedOldExists && oldLen == cachedOldLen && oldMtime == cachedOldMtime
+                        && curExists == cachedCurExists && curLen == cachedCurLen && curMtime == cachedCurMtime) {
+                    return new Snapshot(cachedSnapshot.text, cachedSnapshot.index, true, 0L);
+                }
+                if (cachedSnapshot != null
+                        && oldExists == cachedOldExists && oldLen == cachedOldLen && oldMtime == cachedOldMtime
+                        && curExists && cachedCurExists && curLen > cachedCurLen) {
+                    // Fast path: append-only growth of the current segment; the previous segment is
+                    // immutable while it keeps the same length and mtime.
+                    String appended = sanitizeForDisplay(readTextFileFrom(logFile, cachedCurLen));
+                    long previousLen = cachedCurLen;
+                    cachedCurText = cachedCurText + appended;
+                    cachedCurLen = curLen;
+                    cachedCurMtime = curMtime;
+                    String combined = combineSegments(cachedOldText, cachedCurText);
+                    cachedSnapshot = new Snapshot(combined, LogFilter.index(combined), false, curLen - previousLen);
+                    return cachedSnapshot;
+                }
+                String oldText = oldExists ? sanitizeForDisplay(readTextFile(oldFile)) : "";
+                String curText = curExists ? sanitizeForDisplay(readTextFile(logFile)) : "";
+                String combined = combineSegments(oldText, curText);
+                boolean any = oldExists || curExists;
+                cachedOldText = oldText;
+                cachedCurText = curText;
+                cachedOldExists = oldExists;
+                cachedCurExists = curExists;
+                cachedOldLen = oldLen;
+                cachedOldMtime = oldMtime;
+                cachedCurLen = curLen;
+                cachedCurMtime = curMtime;
+                cachedSnapshot = new Snapshot(any ? combined : t("(暂无日志)"),
+                        any ? LogFilter.index(combined) : LogFilter.index(""), false,
+                        (oldExists ? oldLen : 0L) + (curExists ? curLen : 0L));
+                return cachedSnapshot;
             } catch (Throwable t) {
-                return t("(读取日志失败: ") + t + ")";
+                invalidateCacheLocked();
+                return new Snapshot(t("(读取日志失败: ") + t + ")", LogFilter.index(""), false, 0L);
             }
+        }
+    }
+
+    static String readAll() {
+        return snapshot().text;
+    }
+
+    private static String combineSegments(String oldText, String curText) {
+        StringBuilder sb = new StringBuilder(oldText.length() + curText.length() + 1);
+        appendSegment(sb, oldText);
+        appendSegment(sb, curText);
+        return sb.toString();
+    }
+
+    private static String readTextFileFrom(File f, long offset) throws IOException {
+        long available = Math.max(0L, f.length() - offset);
+        if (available == 0L) return "";
+        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+            raf.seek(offset);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.min(available, 8L * 1024 * 1024));
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = raf.read(buf)) != -1) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
         }
     }
 
@@ -428,6 +535,7 @@ final class DiagLog {
                     try (FileOutputStream out = new FileOutputStream(eventsFile, false)) { }
                 }
                 if (eventsOldFile != null && eventsOldFile.exists()) eventsOldFile.delete();
+                invalidateCacheLocked();
             } catch (Throwable ignored) { }
         }
         try { Log.println(Log.INFO, TAG, t("[diag] 日志已清空")); } catch (Throwable ignored) { }
@@ -544,7 +652,8 @@ final class DiagLog {
         String logText = log == null ? "" : log;
         sb.append("\n===== Application log =====\n").append(redact ? DiagnosticRedactor.redact(logText) : logText).append("\n");
         sb.append("\n===== Structured events (JSON lines; also in events.jsonl) =====\n")
-                .append(events == null ? "" : events).append("\n");
+                .append(redact ? DiagnosticRedactor.redact(events == null ? "" : events)
+                        : (events == null ? "" : events)).append("\n");
         return sb.toString();
     }
 
@@ -611,7 +720,8 @@ final class DiagLog {
         String report = buildDiagnosticReport(context, page, appState, log, events, redact);
         String logOut = redact ? DiagnosticRedactor.redact(log) : log;
         String pageOut = redact ? DiagnosticRedactor.redact(page) : page;
-        return DiagnosticPack.buildZip(report, pageOut, logOut, events);
+        String eventsOut = redact ? DiagnosticRedactor.redact(events) : events;
+        return DiagnosticPack.buildZip(report, pageOut, logOut, eventsOut);
     }
 
     /**

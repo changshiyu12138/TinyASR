@@ -33,6 +33,9 @@ final class DiagnosticRedactor {
     private static final Pattern SHARED_HANDED = Pattern.compile("(?m)(handed shared file to page: ).*$");
     private static final Pattern URI = Pattern.compile("(?i)\\b(?:content|file)://[^\\s,;)\\]}]+");
     private static final Pattern ABS_PATH = Pattern.compile("(?<![\\p{L}\\p{N}_:/])/(?:storage|sdcard|data|system|vendor|product|mnt)/[^\\s,;)\\]}]+");
+    private static final Pattern REL_PATH = Pattern.compile(
+            "(?<![\\p{L}\\p{N}_:/])(?:[\\p{L}\\p{N}_.-]+/)+[\\p{L}\\p{N}_][\\p{L}\\p{N}_.-]*\\.[A-Za-z0-9]{1,8}"
+            + "(?![\\p{L}\\p{N}_.])");
     private static final Pattern FILE = Pattern.compile(
             "(?<![\\p{L}\\p{N}_.\\-/])[\\p{L}\\p{N}_][\\p{L}\\p{N}_.-]*\\."
             + "(?:wav|mp3|m4a|aac|ogg|flac|mp4|mkv|mov|webm|srt|vtt|txt|zip|json|dat)"
@@ -55,6 +58,7 @@ final class DiagnosticRedactor {
         s = SHARED_HANDED.matcher(s).replaceAll("$1<file>");
         s = URI.matcher(s).replaceAll("<uri>");
         s = ABS_PATH.matcher(s).replaceAll("<path>");
+        s = REL_PATH.matcher(s).replaceAll("<path>");
         s = FILE.matcher(s).replaceAll("<file>");
         return s;
     }

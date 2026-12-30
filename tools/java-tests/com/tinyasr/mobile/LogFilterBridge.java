@@ -22,7 +22,19 @@ public final class LogFilterBridge {
         return pack(LogFilter.filter(index, secondQuery));
     }
 
+    /** v1.8.0: one bounded page from a reusable index. */
+    public static String[] pageIndexedReuse(String log, String firstQuery, String query, int page, int pageSize) {
+        LogFilter.Index index = LogFilter.index(log);
+        LogFilter.filter(index, firstQuery);
+        return pack(index.page(query, page, pageSize));
+    }
+
     private static String[] pack(LogFilter.Result r) {
         return new String[]{r.text, String.valueOf(r.matched), String.valueOf(r.total)};
+    }
+
+    private static String[] pack(LogFilter.Page p) {
+        return new String[]{p.text, String.valueOf(p.matched), String.valueOf(p.total),
+                String.valueOf(p.page), String.valueOf(p.pages)};
     }
 }

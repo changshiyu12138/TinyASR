@@ -109,6 +109,55 @@ public final class LogFilterTest {
         check("reused index over 2000 entries returns 500 page-status errors",
                 r[1].equals("500") && r[2].equals("2000") && r[0].contains("entry i=1996"));
 
+        // v1.8.0: bounded pages from a cached index; only the requested page is materialised.
+        StringBuilder paged = new StringBuilder();
+        for (int i = 0; i < 250; i++) {
+            paged.append("12-30 08:00:00.000 [").append(i % 4 == 0 ? "ERROR" : "INFO")
+                    .append("] [page-status] entry i=").append(i).append('\n');
+        }
+        String[] p = LogFilterBridge.pageIndexedReuse(paged.toString(), "entry i=7", "", 0, 100);
+        check("page 1/3 counts all entries", p[1].equals("250") && p[2].equals("250")
+                && p[3].equals("0") && p[4].equals("3"));
+        check("page 1 renders only entries 0..99", p[0].contains("entry i=0") && p[0].contains("entry i=99")
+                && !p[0].contains("entry i=100") && p[0].split("\n").length == 100);
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "", 1, 100);
+        check("page 2 renders entries 100..199", p[3].equals("1") && p[0].contains("entry i=100")
+                && p[0].contains("entry i=199") && !p[0].contains("entry i=99") && !p[0].contains("entry i=200"));
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "", 2, 100);
+        check("last page has remaining 50 entries", p[0].contains("entry i=200") && p[0].contains("entry i=249")
+                && p[0].split("\n").length == 50);
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "", 999, 100);
+        check("out-of-range page clamps to last page", p[3].equals("2") && p[4].equals("3")
+                && p[0].contains("entry i=249"));
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "", -5, 100);
+        check("negative page clamps to first page", p[3].equals("0") && p[0].contains("entry i=0")
+                && !p[0].contains("entry i=100"));
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "", 0, 0);
+        check("zero page size uses default 100", p[4].equals("3") && p[0].split("\n").length == 100);
+
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "level:error tag:page-status", 16, 30);
+        check("filtered paging counts 63 matches in 3 pages", p[1].equals("63") && p[2].equals("250")
+                && p[3].equals("2") && p[4].equals("3"));
+        check("filtered last page has remaining 3 error entries", p[0].contains("entry i=240")
+                && p[0].contains("entry i=248") && !p[0].contains("entry i=236")
+                && p[0].split("\n").length == 3);
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "level:error tag:page-status", 0, 30);
+        check("filtered first page starts with first match", p[3].equals("0")
+                && p[0].startsWith("12-30 08:00:00.000 [ERROR] [page-status] entry i=0")
+                && p[0].contains("entry i=4") && p[0].contains("entry i=116")
+                && !p[0].contains("entry i=120"));
+        p = LogFilterBridge.pageIndexedReuse(paged.toString(), "", "no-such-entry", 0, 100);
+        check("no-match page is empty with zero pages", p[0].isEmpty() && p[1].equals("0")
+                && p[2].equals("250") && p[3].equals("0") && p[4].equals("0"));
+
+        p = LogFilterBridge.pageIndexedReuse("12-29 17:00:00.000 [INFO] [app] one\n"
+                + "12-29 17:00:01.000 [ERROR] [engine] two\n", "", "", 1, 1);
+        check("page size one selects second entry", p[1].equals("2") && p[3].equals("1") && p[4].equals("2")
+                && p[0].contains("two") && !p[0].contains("one"));
+        p = LogFilterBridge.pageIndexedReuse("", "", "", 0, 100);
+        check("empty log page has zero pages", p[0].isEmpty() && p[1].equals("0") && p[2].equals("0")
+                && p[3].equals("0") && p[4].equals("0"));
+
         System.out.println("LogFilterTest: passed=" + passed + " failed=" + failed);
         if (failed != 0) System.exit(1);
     }

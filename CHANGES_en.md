@@ -46,6 +46,7 @@ Under GNU GPL v3 §5(a), this file records the modifications this application ma
 
 
 26. **v1.7.0 engineering hardening (upstream pages/WASM/model manifest/permissions unchanged)**: no `tinyasr/` upstream file, generated `index.html`/`index_en.html`, WASM binary or model manifest is modified. Added `.github/workflows/ci.yml`, `tools/android_lint.py`, `tools/fetch_ci_models.py` and their Python unit tests, and made the build/gate scripts portable across platforms. Application Java behavior is unchanged.
+27. **v1.8.0 log caching and paging, redaction fixes (upstream pages/WASM/model manifest/permissions unchanged)**: `DiagLog` adds an incremental `snapshot()` cache (append-only tail reads, full rebuild on rotation/truncation/clear; reused by exports and reports); `LogFilter` adds paginated queries (100 entries per page); `MainActivity`'s log dialog uses the cached pages, Previous/Next and a page indicator, resets paging on search/clear, and copies only the current page; `DiagnosticRedactor` now redacts relative paths/filenames and applies the same redaction to Structured events in the report and to `events.jsonl`. `UiText` grows to 583 entries (575 Chinese texts + 8 punctuation helpers), and `android_smoke.py` expands to 93 UI actions checking exported ZIPs, redaction, clipboard paste and Clear results. Upstream `tinyasr/` files, generated `index.html`/`index_en.html`, WASM, model manifest and permissions are unchanged.
 
 ## License of code added by this application
 

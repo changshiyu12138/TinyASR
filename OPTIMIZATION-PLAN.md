@@ -40,7 +40,7 @@
 | 1.6.9 | 22 | 1,055,519 | **离线模型导入（F-11：SAF 多选原始 `.gz`/ZIP、清单大小+SHA-256、原子缓存、配额/空间/互斥/取消/摘要）；WebView 启动前能力预检（S-06：`capability.html`、缺失能力阻断/重试/设置指引）；模拟器冒烟脚本 `android_smoke.py` 与可选 `ci.ps1 -SmokeAvd`（E-01 部分）；JVM 271、UiText 579、SPDX 58、源码包 165** | 已归档 |
 | **1.7.0** | **23** | **1,059,615** | **工程加固：GitHub Actions 托管 CI（Windows/Ubuntu `host` + Ubuntu 临时密钥 `apk-smoke`）；跨平台构建/门禁（Windows PS5.1 与 WSL Linux PS7 实测）；Android Lint 包装器与 35 项单测（0 error / 41 warning）；CI 模型夹具下载器与 17 项单测；发布工具 52 项、SPDX 62、源码包 172；JVM 271、UiText 579** | **当前交付** |
 
-当前 APK：`dist/TinyASR-Android-1.7.0.apk`，SHA-256 `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（1,059,615 字节，versionCode 23），7 项权限，v2+v3 签名，签名证书 SHA-256 `b2f72800…65c7`（与 1.1.x 起一致，可覆盖升级并保留模型缓存、设置、已保存录音、时间轴、转写版本、识别上下文与界面语言偏好）。同时产出 `dist/TinyASR-Android-1.7.0-source.zip`（172 条目）与 `dist/TinyASR-Android-1.7.0-release.json`（源码包/清单自身哈希见发布清单）。上一版 1.6.9（1,055,519 字节 / `85b42115…`）与更早版本归档在 `dist/old/`。本版是原 v1.7.0 建议中的工程加固子集；E-02、U-05～U-07、C-08、F-10、E-04、S-09/S-10 尚未实施，已移至后续路线。
+当前 APK：`dist/TinyASR-Android-1.7.0.apk`，SHA-256 `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（1,059,615 字节，versionCode 23），7 项权限，v2+v3 签名，签名证书 SHA-256 `b2f72800…65c7`（与 1.1.x 起一致，可覆盖升级并保留模型缓存、设置、已保存录音、时间轴、转写版本、识别上下文与界面语言偏好）。同时产出 `dist/TinyASR-Android-1.7.0-source.zip`（172 条目）与 `dist/TinyASR-Android-1.7.0-release.json`（源码包/清单自身哈希见发布清单）。上一版 1.6.9（1,055,519 字节 / `85b42115…`）与更早版本归档在 `dist/old/`。本版是原 v1.7.0 建议中的工程加固子集；E-02、U-05～U-07、C-08、F-10、E-04、S-09/S-10 尚未实施，已移至后续路线。**2026-12-30 源码版本已升至 1.8.0（versionCode 24）**：`CHANGELOG`/`CHANGES`/文档同步完成，临时密钥验证构建 1,063,711 字节 / `ed95ced5…` 通过完整门禁；正式签名 APK、`dist/` 1.8.0 发布产物与推送待原发布密钥口令补齐后生成，故上面的“当前 APK”仍指最近正式发布的 1.7.0。
 
 ### 0.2 代码规模现状
 
@@ -83,7 +83,7 @@
 | 工程质量（E） | 6 | 2 | 4 | 0 |
 | **合计** | **52** | **36** | **16** | **0** |
 
-（统计口径：§1 问题清单逐条状态；不含 §8 新增发现 N-01～N-08。v1.5.0 完成录音 schema 2 转写版本/重新转写/批量字幕/字幕文件分享；v1.5.1 完成识别上下文/热词偏置；v1.6.0 完成 O-01 首启失败页/离线指引与 O-02 下载通知/暂停继续；v1.6.5 完成 O-03 自动检测优先；v1.6.7 关闭 C-05（50 个自有源码文件 SPDX 头）与 C-07（自动源码包）；v1.6.8 关闭 N-08 并完成日志保存/检索；v1.6.9 关闭 F-11（离线模型导入）与 S-06（启动前 WebView 能力预检）；**v1.7.0 关闭 E-03（跨平台构建与 Android Lint）**；E-01 仍为 🟡（首次托管运行 run #9 已通过，但托管 host E2E 跳过、专用 SAST 与更完整冒烟仍缺），E-06/S-07/O-10 仍为 🟡。当前为 F 8/3/0、U 3/4/0、O 9/1/0、S 7/3/0、C 7/1/0、E 2/4/0，合计 **36/16/0**。本版按 §1 各域逐项重算，纠正此前合计行 1 项加总偏差；v1.7.0 仅交付工程加固子集，原建议中的 E-02、U-05～U-07、C-08、F-10、E-04、S-09/S-10 移至后续路线。）
+（统计口径：§1 问题清单逐条状态；不含 §8 新增发现 N-01～N-08。v1.5.0 完成录音 schema 2 转写版本/重新转写/批量字幕/字幕文件分享；v1.5.1 完成识别上下文/热词偏置；v1.6.0 完成 O-01 首启失败页/离线指引与 O-02 下载通知/暂停继续；v1.6.5 完成 O-03 自动检测优先；v1.6.7 关闭 C-05（50 个自有源码文件 SPDX 头）与 C-07（自动源码包）；v1.6.8 关闭 N-08 并完成日志保存/检索；v1.6.9 关闭 F-11（离线模型导入）与 S-06（启动前 WebView 能力预检）；**v1.7.0 关闭 E-03（跨平台构建与 Android Lint）**；E-01 仍为 🟡（首次托管运行 run #9 已通过，但托管 host E2E 跳过、专用 SAST 与更完整冒烟仍缺），E-06/S-07/O-10 仍为 🟡。当前为 F 8/3/0、U 3/4/0、O 9/1/0、S 7/3/0、C 7/1/0、E 2/4/0，合计 **36/16/0**。2026-12-30 v1.8.0 批次（日志缓存/分页/脱敏修复与 UI 验证；源码/版本/文档已就绪，临时密钥验证构建通过完整门禁，正式签名待补签）不改变 §1 的审计状态，当前 JVM 285、UiText 583。本版按 §1 各域逐项重算，纠正此前合计行 1 项加总偏差；v1.7.0 仅交付工程加固子集，原建议中的 E-02、U-05～U-07、C-08、F-10、E-04、S-09/S-10 移至后续路线。）
 
 ### 0.4 下一步优先级（剩余工作）
 
@@ -92,7 +92,7 @@
 | **P1（✅ 已完成于 v1.6.0）** | 系统级下载体验：通知栏进度与取消、暂停/继续、剩余空间前置检查——已交付 `DownloadService`（dataSync 前台服务，通知 43，暂停/继续/取消全部）、应用内暂停/继续、下载前 `StatFs` 检查（文件大小 + 16 MiB，不足 HTTP 507） | O-02 ✅、N-06 ✅、O-08 ✅ |
 | **P1（首启/离线，v1.6.0/v1.6.5/v1.6.9 完成）** | 首启失败页的“重试/检查网络/离线指引”（v1.6.0）、自动检测优先（v1.6.5）与离线包导入（v1.6.9，SAF 原始 `.gz`/ZIP、清单校验、缓存互斥/配额/空间/取消/摘要）均已完成；**剩余**：分屏向导 | O-01 ✅、F-11 ✅、O-03 ✅ |
 | **P1（v1.7.0 已交付工程部分）** | CI：本地六步 + 可选 `-WithLint`/`-SmokeAvd`；v1.7.0 新增 GitHub Actions 工作流（Windows/Ubuntu `host` + Ubuntu 临时密钥 `apk-smoke`）、跨平台构建/门禁（Windows PS5.1 与 WSL Linux PS7 实测）与 Android Lint（0 error / 41 warning），E-03 已关闭；**首次托管运行 run #9（2026-12-30）已通过**；**剩余**：托管 E2E 观测（当前 Windows/Ubuntu 均跳过）、专用 SAST、下载/转写自动化 smoke、Linux E2E 的 WAV 夹具、发布签名/渠道自动化 | E-01 🟡、E-03 ✅、S-07 🟡、E-06 🟡、O-10 🟡 |
-| **P2（验证收口）** | 首次托管运行已通过（run #9：Windows/Ubuntu host + Ubuntu `apk-smoke`；Windows host 因无 Zira+Huihui 语音跳过 E2E，Ubuntu host 跳过 E2E），后续推送/PR 继续观察；评估/清理 41 条 Lint warning（不引入掩盖新问题的 baseline）；为 Linux E2E 提供外部 `--en-wav/--zh-wav` 路径；评估 Playwright 自带 Chromium 与 macOS | E-01 🟡、E-06 🟡、S-07 🟡 |
+| **P2（验证收口）** | 首次托管运行已通过（run #9：Windows/Ubuntu host + Ubuntu `apk-smoke`；Windows host 因无 Zira+Huihui 语音跳过 E2E，Ubuntu host 跳过 E2E），后续推送/PR 继续观察；评估/清理 41 条 Lint warning（不引入掩盖新问题的 baseline）；为 Linux E2E 提供外部 `--en-wav/--zh-wav` 路径；评估 Playwright 自带 Chromium 与 macOS；**v1.8.0（2026-12-30，临时验证构建通过完整门禁，待正式签名发布）**：日志增量缓存 + 每页 100 条分页、只复制当前页、刷新只读新增尾部，脱敏导出修复相对路径/事件泄漏，`android_smoke.py` 扩展为 93 次 UI 操作验证全部日志/诊断按钮与导出 ZIP（Android 15 ATD 通过）；版本号/`CHANGELOG`/`CHANGES` 已更新至 1.8.0/24，正式签名 APK 与 `dist/` 1.8.0 发布产物待补签 | E-01 🟡、E-06 🟡、S-07 🟡 |
 | **P1** | Web 补丁治理：契约测试已完成（v1.4.3）；剩余：注入钩子/结构收敛、上游 i18n 化 | E-02 🟡 |
 | **P2** | 页面级多轮转写历史（默认关）。识别上下文/热词偏置已完成（v1.5.1：三路径调用 WASM set_context；准确率增益需人工样本）；v1.5.0 已提供 schema 2 版本、重新转写、批量字幕与字幕文件分享 | F-10 🟡 |
 | **P2** | 下载/缓存与导出细节：下载 ETA 与失败条目内联重试、下载/缓存条目的本地化名称与下载时间、旧版日志导出私有化（v1.6.2 起主路径为诊断包） | U-04 🟡、U-07 🟡、C-08 🟡 |
@@ -147,7 +147,7 @@
 | O-04 | P1 | 后台/锁屏/切应用行为不可预期 | ✅ 1.2.1 | 录音期间保持屏幕常亮；默认切后台停止并提示；可选前台服务继续录音（含通知停止按钮） |
 | O-05 | P1 | 权限永久拒绝无引导 | ✅ 1.2.0 | 弹窗“重新授权/去设置/取消”+ 直达系统设置；抑制重复请求导致的权限框叠加 |
 | O-06 | P1 | 容器缺文件选择器时无法导入 | ✅ 1.2.0 | `GET_CONTENT` 兜底 + 分享导入 + 明确提示 |
-| O-07 | P2 | 诊断日志不可搜索/分享、主线程 I/O、缺少脱敏 | ✅ 1.6.5 | 已异步读写、限频、隐私确认、关于入口；v1.6.3 搜索/筛选/分享/两行按钮；v1.6.4 `events.jsonl` 结构化阶段事件；v1.6.5 `DiagnosticRedactor` + 下载/分享确认框脱敏选项（隐藏设备标识/系统属性/UA/常见路径与文件名），默认不勾选；JVM 20 项脱敏断言与模拟器导出对比；v1.6.8 日志段 2 MiB 并合并旧段/事件、错误级别修正、Index 后台筛选、刷新/清空确认/操作留痕（模拟器验证） |
+| O-07 | P2 | 诊断日志不可搜索/分享、主线程 I/O、缺少脱敏 | ✅ 1.6.5 | 已异步读写、限频、隐私确认、关于入口；v1.6.3 搜索/筛选/分享/两行按钮；v1.6.4 `events.jsonl` 结构化阶段事件；v1.6.5 `DiagnosticRedactor` + 下载/分享确认框脱敏选项（隐藏设备标识/系统属性/UA/常见路径与文件名），默认不勾选；JVM 20 项脱敏断言与模拟器导出对比；v1.6.8 日志段 2 MiB 并合并旧段/事件、错误级别修正、Index 后台筛选、刷新/清空确认/操作留痕（模拟器验证）；**v1.8.0（临时验证构建通过，待正式签名）**：`DiagLog.snapshot()` 增量缓存、分页（每页 100 条）与只复制当前页，修复脱敏导出相对路径与事件流泄漏，`android_smoke.py` 全按钮验证（模拟器通过） |
 | O-08 | P2 | 缓存无法按语言删除、无容量上限、清理与下载竞争 | ✅ 1.3.0 / 1.6.0 | 按项删除、容量上限（60/150/300/600/1200/不限）+ LRU 淘汰（必需组件与在途下载受保护）、清理与下载互斥；**v1.6.0 完成剩余项**：`serveModel()` 下载前用 `StatFs` 检查“文件大小 + 16 MiB”余量，不足返回 HTTP 507 与中文提示并写日志；页面读取服务端错误体 |
 | O-09 | P2 | 无关于页/更新说明/许可入口 | ✅ 1.1.1 + 1.2.1 | “菜单 → 功能与更新（版本更新信息/功能清单/后台录音说明）”；许可/隐私/第三方通知齐全 |
 | O-10 | P2 | 分发运维：密钥入库、无 CI、无渠道 | 🟡 1.1.1–1.7.0 | 已移出密钥/口令（环境变量注入）、`.gitignore`；v1.6.7 新增发布清单 `dist/TinyASR-Android-<version>-release.json` 与第 6 步门禁；**v1.7.0 新增只读 GitHub Actions 工作流（`host` + `apk-smoke`）与固定校验的模型夹具下载；`apk-smoke` 仅使用 Ubuntu 临时测试密钥、不上传 APK，不是发布密钥**；**首次托管运行 run #9（2026-12-30）已通过**；**剩余**：渠道包（如 GitHub Release/AAB）、发布签名自动化与 Secret 注入 |
@@ -184,7 +184,7 @@
 
 | ID | 级别 | 问题 | 状态 | 落地/剩余 |
 |---|---|---|---|---|
-| E-01 | P1 | 无自动化测试/CI | 🟡 1.3.0–1.7.0 | 已有 `tools/run-java-tests.ps1`：**271 项** JVM 断言（`DiagnosticPackTest` 50、`LogFilterTest` 31、`UiTextTest` 33、`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11 等）+ `check_manifest.py` + Playwright E2E（含 3 个虚拟麦克风实时检测与 1 个连续中文提交）+ `test_web_patch.py`（中文 62 必需 + 11 禁止、英文 23 标记、i18n 579 条/97 替换）+ `ci.ps1 -CheckRepro`（默认 6 步；第 6 步 SPDX/源码包/发布清单 + 52 项工具单测；可选 `-SmokeAvd` 模拟器冒烟与 `-WithLint`）；**v1.7.0 新增 GitHub Actions 工作流（Windows/Ubuntu `host` + Ubuntu 临时密钥 `apk-smoke`）、Android Lint（0 error / 41 warning）、Lint 单测 35 项、模型夹具单测 17 项、SPDX 62 文件、源码包 172 条目；WSL Linux 主机门禁与临时密钥构建/APK 校验实测通过**；**首次托管运行 run #9（2026-12-30，提交 `bcdf130…`）已通过三个作业**；**剩余**：专用 SAST、更完整的下载/转写/模拟器自动化、跨平台 E2E（托管 Windows/Ubuntu host 当前均跳过 E2E，Linux 本地跳过 E2E，macOS 未测） |
+| E-01 | P1 | 无自动化测试/CI | 🟡 1.3.0–1.7.0 | 已有 `tools/run-java-tests.ps1`：**271 项** JVM 断言（`DiagnosticPackTest` 50、`LogFilterTest` 31、`UiTextTest` 33、`OfflineImportPolicyTest` 36、`WebViewCapabilityPolicyTest` 11 等）+ `check_manifest.py` + Playwright E2E（含 3 个虚拟麦克风实时检测与 1 个连续中文提交）+ `test_web_patch.py`（中文 62 必需 + 11 禁止、英文 23 标记、i18n 579 条/97 替换）+ `ci.ps1 -CheckRepro`（默认 6 步；第 6 步 SPDX/源码包/发布清单 + 52 项工具单测；可选 `-SmokeAvd` 模拟器冒烟与 `-WithLint`）；**v1.7.0 新增 GitHub Actions 工作流（Windows/Ubuntu `host` + Ubuntu 临时密钥 `apk-smoke`）、Android Lint（0 error / 41 warning）、Lint 单测 35 项、模型夹具单测 17 项、SPDX 62 文件、源码包 172 条目；WSL Linux 主机门禁与临时密钥构建/APK 校验实测通过**；**首次托管运行 run #9（2026-12-30，提交 `bcdf130…`）已通过三个作业**；**v1.8.0（临时验证构建，待正式签名）**：JVM **285**（LogFilter 44、DiagnosticPack 51）、UiText **583**，`android_smoke.py` 扩展为 **93 次 UI 操作**（日志/诊断全部按钮、导出 ZIP 与脱敏、剪贴板粘贴、清空后日志内容；Android 15 ATD 通过），临时密钥构建验证，发布 APK 仍为 1.7.0；**剩余**：专用 SAST、更完整的下载/转写/模拟器自动化、跨平台 E2E（托管 Windows/Ubuntu host 当前均跳过 E2E，Linux 本地跳过 E2E，macOS 未测） |
 | E-02 | P1 | Web 补丁依赖英文文案逐条替换（现约 48 条） | 🟡 1.4.3–1.6.3 | `tools/test_web_patch.py`：确定性重生成并与仓库比对、中文页 **62 个必需 + 11 个禁止标记**、英文页 **23 个必需**、中英文各 6 个脚本块 `node --check`；`prepare_web_assets.py` 支持 `--src/--out` 并生成 `index_en.html`（`tools/web_i18n_en.json` **97 条**替换）；另校验 **579 条**原生映射（571 条中文文案 + 8 条标点辅助）覆盖全部中文 Java 字面量/包裹/译文/占位符。**剩余**：把逐条替换收敛为注入钩子/结构化补丁，或上游 i18n 化；v1.7.0 未改页面补丁 |
 | E-03 | P1 | 构建仅 Windows + 手工 SDK，无 Lint | ✅ 1.7.0 | v1.4.3 脚本化构建/CI/可复现；**v1.7.0 跨平台**：构建/门禁脚本按平台选择工具后缀、路径、Python 启动器与 PowerShell 主机（Windows PS5.1 完整发布门禁；WSL Ubuntu 22.04 PS7.7.1 主机门禁、临时密钥 APK 构建与 `check_apk.py` 通过；macOS 未测），并新增 `tools/android_lint.py` 与 `ci.ps1 -WithLint`（0 error / 41 warning，35 项包装器单测）。无 Gradle/手工 SDK 为既定设计选择；首次托管运行 run #9 已通过。 |
 | E-04 | P1 | 崩溃恢复与错误边界 | 🟡 1.6.2 | 已完成：`onRenderProcessGone` 重建、全局异常落盘、下载/导入异常可读提示、v1.6.2 引擎错误自动停录/释放麦克风/保留文字/重建 Worker + 原生弹窗 + 诊断包。**剩余（未完成）**：后台/跨进程崩溃的状态对账、遥测指标 |
@@ -280,6 +280,8 @@
 
 ## 3. 剩余工作与实现建议（按批次）
 
+> **批次状态（2026-12-30 更新）**：本节保留原始分批建议；实际交付与剩余以 §0.4、§9.3 及下方“批次 F”为准。批次 A–D 的核心项已在 v1.1–v1.7.0 分批落地；仍缺项包括下载 ETA/行内重试与缓存信息（U-04/U-07/S-10）、应用内多轮历史（F-10）、页面补丁结构化（E-02）、跨平台 E2E、视觉/无障碍真机走查与发布签名自动化等；批次 E（v2.0 原生引擎）继续暂缓。**批次 F（日志与诊断包 UI 缓存、分页与验证）已在 2026-12-30 完成开发、版本升级（1.8.0/24）与临时密钥完整门禁验证，待正式签名发布。**
+
 ### 批次 A —— 下载可控性（F-05 / O-02 / O-08）
 
 1. `WebAssetServer` 支持 `Range` 续传：保留 `.part` + `If-Range`/ETag，服务端不支持则从头下载。
@@ -311,6 +313,16 @@
 
 1. Rust `tinyasr` C API 的 Android NDK 交叉编译 + JNI 封装；原生录音/识别/播放；WebView 路径降级为兼容层。
 2. 目标：摆脱 WebView 音频与版本依赖、降低内存/延迟，可启用多线程与 SIMD  intrinsics；同时评估 AAB 分发与商店合规。
+
+### 批次 F —— 日志与诊断包 UI 缓存、分页与验证（v1.8.0，2026-12-30，临时验证构建通过，待正式签名）
+
+1. **日志增量缓存**：`DiagLog.snapshot()` 缓存合并后的当前/旧日志与解析索引；正常追加时只读取新增尾部字节，轮转/截断/清空/外部修改时全量重建。`readAll()`、诊断报告、下载与分享统一复用该快照。
+2. **分页显示**：`LogFilter.Index.page()` 只构造当前页（默认 100 条）文本；日志对话框默认最新页，提供“上一页 / 下一页”与页码指示，搜索回到第 1 页、清空搜索恢复最新页，边界按钮禁用；`TextView` 不再一次性承载全部匹配日志。
+3. **复制当前页**：日志对话框按钮改为“复制本页 / Copy page”，只复制当前页文本；冒烟通过“编辑 / 粘贴文本”回读剪贴板，粘贴长度与复制长度一致（5663 字符）。
+4. **脱敏导出修复**：`DiagnosticRedactor` 新增相对路径/文件名规则；脱敏导出时 `report.txt` 的 Structured events 与 `events.jsonl` 同样脱敏；`DiagnosticPackTest` 增补断言，确保 `Download/TinyASR` 与 `tinyasr-diagnostics-…` 不进入脱敏产物，模型缓存诊断文件名按既有约定保留。
+5. **全面 UI 验证**：`tools/android_smoke.py` 扩展为 93 次 UI 操作，覆盖打开、搜索提示、默认页、上一页/下一页与边界、搜索/清空、刷新缓存计数、复制本页、下载诊断（取消/未脱敏/脱敏）、分享诊断（取消/脱敏+系统 Chooser）、关于、清空（取消/确认）、关闭、剪贴板粘贴与干净退出；解包校验 4 个 ZIP 条目、报告/事件/页面 JSON 与清空后的日志内容。Android 15 ATD 通过，无本应用崩溃；系统 `com.android.bluetooth` 在分享目标上的崩溃单独记录、不计为本应用崩溃。
+6. **验证结果**：完整门禁（临时密钥，副本中覆盖 `check_apk --cert-sha256` 为临时证书指纹）→ `CI_OK version=1.8.0 (24) ... e2e=ok repro=identical release=ok`；`JAVA_TESTS_OK` 285 项、`PATCH_TEST_OK`（UiText 583 = 575 中文文案 + 8 标点；页面未改）、`E2E_OK`、`REPRODUCIBLE_OK`、`APK_CHECK_OK`（临时验证证书 4e9bbfae…）、Lint `errors=0 warnings=41`、`SMOKE_OK ... ui_actions=93`、`RELEASE_ARTIFACT_TESTS_OK passed=52`、SPDX 62、源码包 172。临时密钥验证 APK **1,063,711 字节 / `ed95ced5…`**；正式签名 APK 与 `dist/` 1.8.0 发布产物尚未生成，`dist/` 仍为 v1.7.0。详细证据见 `TEST-REPORT.md` 顶部“v1.8.0 验证构建与发布准备”。
+7. **仍待办**：原发布密钥补签（生成正式签名 APK、`dist/` 1.8.0 源码包/发布清单并重验托管 CI）；实体真机对分页、复制当前页、脱敏导出与清空流程的复验；其余 v1.8.0 条目（E-02/U-05～U-07/C-08/F-10/E-04/S-09/S-10）与 v1.7.1 收口项。
 
 ---
 
@@ -431,6 +443,7 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 - **最高风险：验证缺口**。现有设备证据来自 Android 15 ATD 静音模拟器（`-no-audio`）与桌面 Chrome 虚拟麦克风：真实麦克风采集、v1.6.6 长中文连续提交、后台/锁屏 30 分钟、MediaPlayer 实际出声与蓝牙/耳机路由、第三方应用接收分享、Android 8–9 导出回退、真实文件选择器/旧 WebView、鸿蒙/卓易通均未在实体机确认；v1.7.0 未改应用行为，**64 项**清单仍待实体设备执行。
 - **剩余功能缺口**：页面级多轮转写历史（默认关，F-10）、分屏向导、C-08 旧版日志导出私有化、U-05 真机 TalkBack/200% 走查与 U-06 设计 token、E-02 Web 补丁注入收敛；工程侧剩余为托管 E2E 观测（当前 Windows/Ubuntu 均跳过）、专用 SAST、更完整的下载/转写冒烟、Linux/macOS E2E 与渠道/发布签名自动化（E-01/E-06/S-07/O-10）；F-11 与 S-06 于 v1.6.9 关闭，E-03 于 v1.7.0 关闭。
 - **台账剩余（v1.7.0 后，36/16/0）**：P1 为 E-01 更完整自动化与托管 E2E 观测、S-07/O-10 专用 SAST 与发布签名/渠道、E-02 补丁治理、E-06 跨平台 E2E；P2 为 F-10 页面级多轮历史与偏置人工样本、U-04 下载 ETA/内联重试、U-05/U-06 无障碍与视觉、U-07 缓存列表本地化名称/下载时间、C-08 日志导出私有化、E-04 状态对账/遥测、F-07 原生统一采集、F-08 蓝牙 SCO/路由矩阵、S-09 `FLAG_SECURE`、S-10 网络能力判定、N-02 定制系统真机矩阵、N-03 在线检查更新（暂缓）；另有 **64 项**真机验证待实体设备。v1.6.8 关闭 N-08，v1.6.9 关闭 F-11 与 S-06，v1.7.0 关闭 E-03；§1 审计项现为 **36/16/0**（按各域重算并纠正此前合计行 1 项加总偏差）。
+- **v1.8.0 进展（2026-12-30，验证构建通过，待正式签名）**：日志增量缓存与分页显示、复制当前页、脱敏导出相对路径/事件修复、`android_smoke.py` 全按钮验证已完成；版本号/`CHANGELOG`/`CHANGES`/文档已更新至 1.8.0/24；临时密钥验证构建通过完整门禁（`CI_OK version=1.8.0 (24) ... e2e=ok repro=identical release=ok`，APK 1,063,711 字节 / `ed95ced5…`；副本中 `check_apk` 使用临时证书指纹），JVM 285、UiText 583、Lint 0 error/41 warning、`SMOKE_OK ui_actions=93`、发布工具 52、SPDX 62、源码包 172；正式签名 APK、`dist/` 1.8.0 发布产物与托管 CI 待补签，现有正式 APK 仍为 1.7.0。
 
 ### 9.2 候选优化项评估
 
@@ -471,6 +484,7 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 | **v1.6.9（已交付 2026-12-30）** | 离线模型导入、WebView 启动预检与模拟器冒烟 | F-11 离线导入（SAF 原始 `.gz`/ZIP、内置清单大小+SHA-256、`.importing` 原子缓存、配额/空间/互斥/取消/摘要）；S-06 启动前能力预检（本地 `capability.html`、3 秒超时、缺失能力阻断与重试/设置/退出、JS 桥隔离）；首版 `android_smoke.py` + 可选 `ci.ps1 -SmokeAvd`（E-01 部分）；JVM 271、UiText 579、SPDX 58、源码包 165 | 最终 `CI_OK ... release=ok`、`REPRODUCIBLE_OK`、`APK_CHECK_OK`、`SMOKE_OK`；Android 15 模拟器离线导入正/负路径、限额拒绝、路径穿越拒绝、离线重启转写与预检通过；真机 D-O1～D-O4、D-W1～D-W3 与 64 项清单待验证 |
 | **v1.7.0（已交付 2026-12-30，工程加固子集）** | 托管 CI、跨平台构建与 Android Lint | GitHub Actions 工作流（Windows/Ubuntu `host` + Ubuntu 临时密钥 `apk-smoke`）；`build-apk.ps1`/`ci.ps1`/`run-java-tests.ps1` 跨平台并实测 WSL Linux 主机门禁、临时密钥构建与 APK 校验；`android_lint.py`（Error/Fatal 阻断，0 error / 41 warning，35 项单测）与 `ci.ps1 -WithLint`；`fetch_ci_models.py`（4 个固定模型、17 项单测）；`release_artifacts.py` 纳入 workflow；JVM 271、UiText 579、页面/WASM/模型/权限未改 | 最终 `CI_OK ... e2e=ok repro=identical release=ok`、`LINT_OK errors=0 warnings=41`、`SMOKE_OK`、SPDX 62、源码包 172、发布工具 52；APK 1,059,615 字节 / `b77e05b6…`；**首次托管运行 run [#9](https://github.com/rickqi/TinyASR/actions/runs/52721840366)（2026-12-30，提交 `bcdf130…`）已通过三个作业（Windows/Ubuntu host + Ubuntu 临时密钥 apk-smoke；Windows host 因 runner 无 Zira+Huihui 语音跳过 E2E，Ubuntu host 始终跳过 E2E）**；macOS 与 Linux E2E 未验证；原建议中 E-02/U-05～U-07/C-08/F-10/E-04/S-09/S-10 未实施 |
 | **v1.7.1（建议）** | 验证收口与告警清理 | 持续观察后续推送/PR 的 GitHub Actions 运行（host 两平台、Windows 语音可用性、模型缓存、`apk-smoke`）；评估/清理 41 条 Lint warning 或建立受控 baseline；为 Linux E2E 提供外部 `--en-wav/--zh-wav` 路径并验证 Chrome/Playwright Chromium 发现；调研发布签名 Secret 注入 | 托管门禁持续可观测并有记录（首次 run #9 已通过）；Warning 有清单或受控基线；Linux E2E 有可重复路径；真机项继续推进且未验证项如实记录 |
+| **v1.8.0（2026-12-30，验证构建通过，待正式签名）** | 日志与诊断包 UI 缓存、分页与验证 | `DiagLog` 增量缓存；`LogFilter.Index.page()` 与日志对话框每页 100 条分页、上一页/下一页、页码指示、默认最新页、只复制当前页；`DiagnosticRedactor` 修复相对路径/文件名及事件流脱敏；`android_smoke.py` 93 次 UI 操作覆盖全部日志/诊断按钮并解包校验 ZIP/剪贴板/清空结果；版本号/`CHANGELOG`/`CHANGES` 升至 1.8.0/24 | 临时密钥验证构建完整门禁（副本中 `check_apk --cert-sha256` 使用临时证书指纹）：`CI_OK version=1.8.0 (24) ... e2e=ok repro=identical release=ok`、JVM 285、UiText 583、E2E_OK、REPRODUCIBLE_OK、APK_CHECK_OK、Lint 0 error/41 warning、`SMOKE_OK ui_actions=93`、发布工具 52、SPDX 62、源码包 172；APK 1,063,711 字节 / `ed95ced5…`；**正式签名 APK、`dist/` 1.8.0 发布产物与托管 CI 待补签后生成** |
 | **v1.8.0（建议）** | 体验与补丁治理 | E-02 Web 补丁注入收敛；U-05～U-07 无障碍/视觉/缓存信息；C-08 旧日志导出私有化；F-10 页面级多轮历史；E-04 状态对账/遥测、S-09/S-10 按性价比排期 | 真实用户可见体验改善；契约测试、文档、真机/模拟器证据同步，未验证项如实记录 |
 | **v2.0（评估）** | 原生引擎 | 仅在“WebView 兼容性/性能/离线音频”成为主要阻塞且有指标证明时启动；先做技术 spike 评估体积、耗时、内存与模型复用 | 技术可行性与收益量化通过，另立计划 |
 
@@ -640,6 +654,7 @@ v1.1.1 解决了安全与合规底线，v1.2.0 完成主要体验缺口，v1.2.1
 - **v1.6.7 已交付**：发布工程与合规收尾——50 个自有源码文件 SPDX 头；`tools/release_artifacts.py` 自动生成可复现源码包（156 条目，Android 工程 + 已打补丁上游源码 + README + 清单）与发布清单（APK/源码包/WASM/页面/模型清单/补丁哈希）；`test_release_artifacts.py` 51 项；`ci.ps1` 6 步、`CI_OK ... release=ok`；最终 APK 1,022,679 字节 / `9bc4182d598b74cc62944f6a11e44a264987c60a53a98c62b0da6a2ef7739ae1`（36 条目、20 类、7 权限）；真机无新增行为，62 项仍待执行。
 - **v1.6.8 已交付**：日志保存与检索优化——`tinyasr.log` 2 MiB 分段并合并当前/旧段与事件（诊断包仍 4 条目，report 加 `Log retention:`）；页面 `page-status` 错误/启动/模型失败改记 ERROR；`LogFilter.Index` 复用 + 150 ms 防抖后台筛选；刷新按钮、导出/清空后筛选一致、清空二次确认、复制失败提示、操作摘要日志；每进程一次进程启动与 clean/absent 退出标记、`onTrimMemory`/`onLowMemory`；JVM 224（`LogFilterTest` 31）、`UiText` 528；Android 15 ATD 模拟器实测日志筛选/刷新/复制/导出/清空/退出标记/旧段合并；最终 APK 1,030,871 字节 / `6a6a5ac0705ff9fe825125e96adf6269d81233754ce7920b2b39d660e7fdb290`（versionCode 21，36 条目、20 类、9,043 行、7 权限），`CI_OK ... release=ok`；页面/WASM/模型/权限未改。
 - **v1.7.0 已交付（工程加固子集）**：GitHub Actions 工作流（Windows/Ubuntu `host` + Ubuntu 临时密钥 `apk-smoke`）、跨平台脚本（Windows PS5.1 完整门禁；WSL Linux 主机门禁、临时密钥构建与 APK 校验）、Android Lint（0 error / 41 warning，35 项包装器单测）、模型夹具下载器（4 个固定模型，17 项单测）与发布工具 52 项/SPDX 62/源码包 172；E-03 关闭。APK 1,059,615 字节 / `b77e05b6fcc1ccfbc36c19198edcd8dc3e00626529f3a1e8c71c6e9fe314a942`（versionCode 23，37 条目、23 类、10,367 行、7 权限），`CI_OK ... release=ok`、`LINT_OK errors=0 warnings=41`、`SMOKE_OK`。首次托管运行 run #9（2026-12-30，提交 `bcdf130…`）三个作业已通过（host E2E 在 Windows 因缺 SAPI 语音跳过、在 Ubuntu 始终跳过）；原 v1.7.0 建议中的体验项未实施。
-- **下一步**：用 1.7.0 APK 完成 64 项真机清单（优先 D-E1 长中文连续/后台/锁屏、D-A2/D-A3 日志对话框/大字体/长时滚动/真实崩溃对照 logcat、D-O1～D-O4 真实系统文件选择器/离线导入/取消/空间/限额/下载互斥、D-W1～D-W3 旧 WebView 负向指引与重试、真实麦克风检测优先耗时/误判率与 `first_text`、真实设备脱敏覆盖与轮转、D-A1/D-A5 TalkBack 与系统通知设置、D-A4 分享接收方）；持续观察后续推送/PR 的 GitHub Actions 运行（host 两平台、Windows 语音可用性、模型缓存、Ubuntu `apk-smoke`）；随后按 v1.7.1 评估/清理 41 条 Lint warning、Linux E2E 夹具与发布签名自动化，按 v1.8.0 推进 E-02、U-05～U-07、C-08、F-10、E-04 与 S-09/S-10；热词偏置实际增益仍需 D-C3 人工样本对比。
+- **v1.8.0（2026-12-30，临时密钥验证构建通过，待正式签名）**：日志与诊断包 UI 收口——`DiagLog.snapshot()` 增量缓存（正常追加只读新增尾部，第二次刷新 `readBytes=292` 对 `chars=15678`）、`LogFilter.Index.page()` 每页 100 条分页与日志对话框“上一页/下一页/页码指示”、默认最新页与搜索回第 1 页、复制改为“复制本页”（粘贴回读 5663 字符一致）；修复脱敏导出仍含相对路径/文件名及事件流未脱敏的问题；`android_smoke.py` 从 4 次扩展为 93 次 UI 操作并解包校验导出的 4 条目 ZIP、脱敏结果、Chrome/Chooser、清空后日志（359 字符、无 app process start）和干净退出。JVM **285**（LogFilter 44、DiagnosticPack 51）、UiText **583**、`LINT_OK errors=0 warnings=41`、`SMOKE_OK ui_actions=93`；临时测试密钥 APK 在 Android 15 ATD 通过。版本号/`CHANGELOG`/`CHANGES`/文档已更新至 1.8.0/24；完整门禁（临时密钥，副本中 `check_apk --cert-sha256` 使用临时证书指纹）→ `CI_OK version=1.8.0 (24) ... e2e=ok repro=identical release=ok`、`E2E_OK`、`REPRODUCIBLE_OK`、`RELEASE_ARTIFACT_TESTS_OK passed=52`、SPDX 62、源码包 172；验证 APK **1,063,711 字节 / `ed95ced5…`**。**正式签名 APK、`dist/` 1.8.0 发布产物与托管 CI 证据尚未生成**；系统蓝牙进程在分享目标上的崩溃已记录为非本应用崩溃。
+- **下一步**：v1.8.0 版本号/`CHANGELOG`/`CHANGES` 与临时验证构建已完成；待原发布密钥补签正式签名 APK，重建 `dist/` 1.8.0 源码包/发布清单并推送重验托管 CI；再用 1.7.0 或更新 APK 完成 64 项真机清单（优先 D-E1 长中文连续/后台/锁屏、D-A2/D-A3 日志对话框/大字体/长时滚动/真实崩溃对照 logcat、D-O1～D-O4 真实系统文件选择器/离线导入/取消/空间/限额/下载互斥、D-W1～D-W3 旧 WebView 负向指引与重试、真实麦克风检测优先耗时/误判率与 `first_text`、真实设备脱敏覆盖与轮转、D-A1/D-A5 TalkBack 与系统通知设置、D-A4 分享接收方）；持续观察后续推送/PR 的 GitHub Actions 运行（host 两平台、Windows 语音可用性、模型缓存、Ubuntu `apk-smoke`）；随后按 v1.7.1 评估/清理 41 条 Lint warning、Linux E2E 夹具与发布签名自动化，按 v1.8.0 推进 E-02、U-05～U-07、C-08、F-10、E-04 与 S-09/S-10；热词偏置实际增益仍需 D-C3 人工样本对比。
 - **v2.0 原生引擎** 暂缓，不建议在 v1.6 周期启动；界面多语言与下载/首启体验不改变“音频不上传”的架构。
 

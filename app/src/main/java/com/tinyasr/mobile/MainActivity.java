@@ -3707,15 +3707,35 @@ public class MainActivity extends Activity {
         countRow.addView(count, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         countRow.addView(bRefresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // v1.8.0: bounded pages; only the visible page is put into the TextView.
+        final Button bPrev = dialogButton(t("上一页"));
+        final Button bNext = dialogButton(t("下一页"));
+        final TextView pageInfo = new TextView(this);
+        pageInfo.setTextSize(11f);
+        pageInfo.setTextColor(getColor(R.color.muted));
+        pageInfo.setGravity(Gravity.CENTER);
+        pageInfo.setContentDescription(t("日志页码"));
+        pageInfo.setText(String.format(Locale.US, t("第 %d / %d 页 · 每页 %d 条"),
+                0, 0, LogFilter.DEFAULT_PAGE_SIZE));
+        bPrev.setEnabled(false);
+        bNext.setEnabled(false);
+        LinearLayout pageRow = new LinearLayout(this);
+        pageRow.setOrientation(LinearLayout.HORIZONTAL);
+        pageRow.setGravity(Gravity.CENTER_VERTICAL);
+        pageRow.addView(bPrev, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        pageRow.addView(pageInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pageRow.addView(bNext, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(search, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(countRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(pageRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         // v1.6.4: keep the log area usable in landscape / small screens while retaining 300dp in portrait.
         int height = Math.min(dp(300), Math.max(dp(72), getResources().getDisplayMetrics().heightPixels - dp(360)));
         box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height));
 
-        final Button bCopy = dialogButton(t("复制"));
+        final Button bCopy = dialogButton(t("复制本页"));
         final Button bSave = dialogButton(t("下载诊断"));
         final Button bShare = dialogButton(t("分享诊断"));
         final Button bClear = dialogButton(t("清空"));
@@ -3729,6 +3749,8 @@ public class MainActivity extends Activity {
         final int[] filterGen = new int[]{0};
         final int[] loadGen = new int[]{0};
         final int[] matchedState = new int[]{0, 0};
+        final int[] currentPage = new int[]{Integer.MAX_VALUE};
+        final boolean[] tailMode = new boolean[]{true};
         final boolean[] dialogOpen = new boolean[]{true};
         final Runnable[] applyFilter = new Runnable[1];
         final Runnable[] reload = new Runnable[1];
@@ -3737,17 +3759,23 @@ public class MainActivity extends Activity {
         applyFilter[0] = () -> {
             final String q = search.getText() == null ? "" : search.getText().toString();
             final LogFilter.Index idx = index[0];
+            final int requestedPage = currentPage[0];
             final int gen = ++filterGen[0];
             ioExecutor.execute(() -> {
                 final long t0 = System.nanoTime();
-                final LogFilter.Result r = LogFilter.filter(idx, q);
+                final LogFilter.Page r = idx.page(q, requestedPage, LogFilter.DEFAULT_PAGE_SIZE);
                 final long ms = (System.nanoTime() - t0) / 1_000_000L;
                 final boolean filtered = !q.trim().isEmpty();
                 mainHandler.post(() -> {
                     if (!dialogOpen[0] || isFinishing() || isDestroyed() || gen != filterGen[0]) return;
+                    currentPage[0] = r.page;
                     matchedState[0] = r.matched;
                     matchedState[1] = r.total;
                     shownLog[0] = r.matched == 0 ? "" : r.text;
+                    pageInfo.setText(String.format(Locale.US, t("第 %d / %d 页 · 每页 %d 条"),
+                            r.pages == 0 ? 0 : r.page + 1, r.pages, LogFilter.DEFAULT_PAGE_SIZE));
+                    bPrev.setEnabled(r.pages > 0 && r.page > 0);
+                    bNext.setEnabled(r.pages > 0 && r.page + 1 < r.pages);
                     if (r.total == 0) {
                         tv.setText(t("暂无日志"));
                         count.setText(t("暂无日志"));
@@ -3758,7 +3786,8 @@ public class MainActivity extends Activity {
                     }
                     if (filtered) {
                         DiagLog.i("ui", "diagnostics filter applied; queryLen=" + q.length()
-                                + ", matched=" + r.matched + ", total=" + r.total + ", ms=" + ms);
+                                + ", matched=" + r.matched + ", total=" + r.total + ", page=" + (r.page + 1)
+                                + "/" + r.pages + ", ms=" + ms);
                     }
                 });
             });
@@ -3771,14 +3800,15 @@ public class MainActivity extends Activity {
             count.setText(t("正在读取日志…"));
             ioExecutor.execute(() -> {
                 final long t0 = System.nanoTime();
-                final String logs = DiagLog.readAll();
-                final LogFilter.Index parsed = LogFilter.index(logs);
+                final DiagLog.Snapshot snap = DiagLog.snapshot();
                 final long ms = (System.nanoTime() - t0) / 1_000_000L;
                 mainHandler.post(() -> {
                     if (!dialogOpen[0] || isFinishing() || isDestroyed() || gen != loadGen[0]) return;
-                    index[0] = parsed;
-                    DiagLog.i("ui", "diagnostics log loaded; chars=" + logs.length()
-                            + ", entries=" + parsed.size() + ", ms=" + ms);
+                    index[0] = snap.index;
+                    if (tailMode[0]) currentPage[0] = Integer.MAX_VALUE;
+                    DiagLog.i("ui", "diagnostics log loaded; chars=" + snap.text.length()
+                            + ", entries=" + snap.index.size() + ", readBytes=" + snap.bytesRead
+                            + ", unchanged=" + snap.unchanged + ", ms=" + ms);
                     applyFilter[0].run();
                 });
             });
@@ -3790,9 +3820,24 @@ public class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count1) { }
             @Override public void afterTextChanged(android.text.Editable s) {
                 if (!dialogOpen[0]) return;
+                boolean empty = s == null || s.toString().trim().isEmpty();
+                tailMode[0] = empty;
+                currentPage[0] = empty ? Integer.MAX_VALUE : 0;
                 mainHandler.removeCallbacks(debounce[0]);
                 mainHandler.postDelayed(debounce[0], 150L);
             }
+        });
+
+        bPrev.setOnClickListener(v -> {
+            if (currentPage[0] <= 0) return;
+            tailMode[0] = false;
+            currentPage[0]--;
+            applyFilter[0].run();
+        });
+        bNext.setOnClickListener(v -> {
+            tailMode[0] = false;
+            currentPage[0]++;
+            applyFilter[0].run();
         });
 
         final ScrollView page = new ScrollView(this);
@@ -3818,7 +3863,9 @@ public class MainActivity extends Activity {
                 return;
             }
             String q = search.getText() == null ? "" : search.getText().toString();
-            DiagLog.i("ui", "diagnostics copy; filtered=" + !q.trim().isEmpty() + ", chars=" + cur.length());
+            DiagLog.i("ui", "diagnostics copy page; filtered=" + !q.trim().isEmpty()
+                    + ", page=" + (matchedState[1] > 0 ? currentPage[0] + 1 : 0)
+                    + ", chars=" + cur.length() + ", pageCharsOnly=true");
             copyToClipboard(cur, t("诊断日志"));
         });
 

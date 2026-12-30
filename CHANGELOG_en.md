@@ -1,6 +1,22 @@
 # Changelog
 
-Current version: **1.7.0** (versionCode 23)
+Current version: **1.8.0** (versionCode 24)
+
+## 1.8.0 - 2026-12-30 | Log caching and paging, diagnostic redaction fixes, and full UI verification
+
+**Features and UX**
+- **Incremental log cache**: `DiagLog.snapshot()` caches the merged current/previous log and its parsed index. Normal appends read only the newly written tail; rotation, truncation, clearing or external modification triggers a full rebuild. `readAll()`, report building, download and sharing all reuse this snapshot instead of re-reading both segments each time.
+- **Paged log viewer**: the diagnostic log dialog shows 100 entries per page and puts only the current page's text into the `TextView`. It opens on the newest page, adds Previous / Next and a page indicator, and correctly disables the buttons at the first/last page. Search starts at page 1, clearing search returns to the newest page, and Refresh keeps the current paging mode.
+- **Copy current page**: the log dialog button is now "Copy page" and copies only the visible page. The emulator smoke pastes it into "Edit / paste text" and verifies the character count.
+
+**Fixes**
+- **Redaction gaps**: `DiagnosticRedactor` now replaces relative paths/filenames such as `Download/TinyASR/tinyasr-diagnostics-….zip` and `cache/diagnostics/…zip` with `<path>` as a whole. Redacted exports also redact Structured events in `report.txt` and `events.jsonl`. Model cache diagnostic names (e.g. `en-ru-uk.tzf.gz`) remain visible by the existing convention.
+
+**Verification and compatibility**
+- **JVM and contracts**: **285 JVM assertions** (`LogFilterTest` 44, `DiagnosticPackTest` 51, etc.); `PATCH_TEST_OK`; pages and the 97 web replacements are unchanged; native mappings contain **583 entries** (575 Chinese texts + 8 punctuation helpers).
+- **Host gate**: `JAVA_TESTS_OK`, `PATCH_TEST_OK`, `ANDROID_LINT_TESTS_OK passed=35`, `LINT_OK errors=0 warnings=41`, `CI_OK`.
+- **Emulator verification**: `tools/android_smoke.py` grew to **93 UI actions** on Android 15 ATD (API 35, WebView 124, en-US): log paging and edge states, search/clear, cached-refresh counters, Copy page plus clipboard paste, diagnostic download (cancel, unredacted, redacted 4-entry ZIP), diagnostic share (cancel, redacted plus system Chooser), About, Clear (cancel keeps 175 entries; confirm leaves 2; a later export has a 359-character log without `app process start`), Close and clean exit. Redacted bundles expose neither `Download/TinyASR` nor `tinyasr-diagnostics-` in the report, log, page or events.
+- **Compatibility**: version **1.8.0 / versionCode 24**; pages, WASM, model manifest and the 7 permissions are unchanged. The 64-item real-device checklist still requires physical hardware; see `TEST-REPORT.md` for full evidence.
 
 ## 1.7.0 - 2026-12-30 | Engineering hardening: hosted CI, cross-platform builds, and Android Lint
 

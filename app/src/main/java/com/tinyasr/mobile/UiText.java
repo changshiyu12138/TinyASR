@@ -412,7 +412,6 @@ final class UiText {
         m.put("保留录音条数", "Number of recordings to keep");
         m.put("保留条数已更新", "Retention count updated");
         m.put("正在读取日志…", "Reading logs…");
-        m.put("复制", "Copy");
         m.put("清空", "Clear");
         m.put("关于", "About");
         m.put("• 设备厂商/型号、Android 版本、系统属性（如 EMUI/HarmonyOS）\n", "• Device manufacturer/model, Android version and system properties (e.g. EMUI/HarmonyOS)\n");
@@ -598,6 +597,11 @@ final class UiText {
         m.put("文件大小与清单不一致", "File size does not match the manifest");
         m.put("SHA-256 校验失败", "SHA-256 verification failed");
         m.put("无法写入模型缓存", "Could not write to the model cache");
+        m.put("上一页", "Previous page");
+        m.put("下一页", "Next page");
+        m.put("第 %d / %d 页 · 每页 %d 条", "Page %d / %d · %d entries per page");
+        m.put("日志页码", "Log page indicator");
+        m.put("复制本页", "Copy page");
         EN = Collections.unmodifiableMap(m);
     }
 
